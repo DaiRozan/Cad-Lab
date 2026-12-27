@@ -36,6 +36,8 @@ export type CadTool =
   | 'measure_dist'
   | 'measure_area'
   | 'block_place'
+  | 'matchprop'
+  | 'group'
   | 'pan'
 
 export type EntityType =
@@ -145,7 +147,11 @@ export interface CadEntity {
   blockName?: string
   rotation?: number // radians
   scale?: number
-  hatchPattern?: 'solid' | 'ansi31' | 'grid' | 'dots' | 'concrete' | 'brick' | 'steel'
+  hatchPattern?: 'solid' | 'angle' | 'ansi31' | 'ansi32' | 'ansi33' | 'ansi34' | 'grid' | 'dots' | 'concrete' | 'brick' | 'steel' | 'gradient'
+  hatchAngle?: number
+  hatchScale?: number
+  hatchColor?: string
+  hatchColor2?: string
   cornerRadius?: number
   label?: string
 }
@@ -227,6 +233,7 @@ export const PROJECT_SHEETS: SheetInfo[] = [
 
 export const DEFAULT_LAYERS: CadLayer[] = [
   { id: '0', name: '0', color: '#f8fafc', visible: true, frozen: false, locked: false, linetype: 'Continuous', lineweight: 0.25 },
+  { id: 'defpoints', name: 'Defpoints', color: '#64748b', visible: true, frozen: false, locked: false, linetype: 'Continuous', lineweight: 0.13 },
   { id: 'walls', name: 'Walls', color: '#e2e8f0', visible: true, frozen: false, locked: false, linetype: 'Continuous', lineweight: 0.5 },
   { id: 'doors', name: 'Doors', color: '#3b82f6', visible: true, frozen: false, locked: false, linetype: 'Continuous', lineweight: 0.25 },
   { id: 'windows', name: 'Windows', color: '#38bdf8', visible: true, frozen: false, locked: false, linetype: 'Continuous', lineweight: 0.25 },
@@ -238,9 +245,11 @@ export const DEFAULT_LAYERS: CadLayer[] = [
 ]
 
 export const DEFAULT_DIM_STYLES: DimensionStyle[] = [
-  { id: 'arch-ft', name: 'Arch Feet-In', textHeight: 0.72, arrowSize: 0.45, precision: 0, color: '#f8fafc', unitSuffix: '', extOffset: 0.35 },
-  { id: 'iso25', name: 'ISO-25', textHeight: 0.65, arrowSize: 0.4, precision: 1, color: '#93c5fd', unitSuffix: ' ft', extOffset: 0.3 },
-  { id: 'standard', name: 'Standard', textHeight: 0.75, arrowSize: 0.45, precision: 2, color: '#fde047', unitSuffix: ' m', extOffset: 0.35 },
+  { id: 'standard', name: 'Standard', textHeight: 0.85, arrowSize: 0.45, precision: 2, color: '#f8fafc', unitSuffix: '', extOffset: 0.35 },
+  { id: 'arch-ft', name: 'Architectural', textHeight: 0.82, arrowSize: 0.45, precision: 0, color: '#f8fafc', unitSuffix: '', extOffset: 0.35 },
+  { id: 'engineering', name: 'Engineering', textHeight: 0.78, arrowSize: 0.4, precision: 3, color: '#fde047', unitSuffix: ' ft', extOffset: 0.35 },
+  { id: 'iso25', name: 'ISO-25', textHeight: 0.72, arrowSize: 0.4, precision: 1, color: '#93c5fd', unitSuffix: ' m', extOffset: 0.3 },
+  { id: 'metric', name: 'Metric (mm)', textHeight: 0.8, arrowSize: 0.42, precision: 0, color: '#4ade80', unitSuffix: ' mm', extOffset: 0.35 },
 ]
 
 export const VISUAL_STYLES: VisualStyle[] = [

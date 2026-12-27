@@ -11,10 +11,13 @@ interface Props {
   onSelectTool: (tool: CadTool) => void
   onPickBlock: (name: string) => void
   onPickHatch: (pattern: HatchSwatch) => void
+  onOpenHatchDialog?: () => void
   onCollapse?: () => void
 }
 
-const BLOCK_NAMES = ['Door', 'Window', 'Chair', 'Table', 'Bed', 'Sofa', 'Plant', 'Toilet', 'Stove', 'Sink', 'Car', 'Tree']
+type PaletteTab = 'Model' | 'AEC' | 'Elec' | 'Mech'
+const BLOCK_NAMES = ['Door', 'Window', 'Chair', 'Table', 'Bed', 'Sofa', 'Stairs', 'Plant', 'Toilet', 'Stove', 'Sink', 'Car', 'Tree', 'Light']
+const SYMBOL_NAMES = ['NorthArrow', 'Level', 'Section', 'Detail']
 
 function BlockMiniIcon({ name }: { name: string }) {
   const def = getBlockDef(name)
@@ -71,11 +74,14 @@ export default function LeftToolPalettes({
   onSelectTool,
   onPickBlock,
   onPickHatch,
+  onOpenHatchDialog,
   onCollapse,
 }: Props) {
   const [query, setQuery] = useState('')
+  const [tab, setTab] = useState<PaletteTab>('Model')
   const [open, setOpen] = useState<Record<string, boolean>>({
     Blocks: true,
+    Symbols: true,
     Hatches: true,
     Dimensions: true,
     Draw: true,
@@ -87,8 +93,9 @@ export default function LeftToolPalettes({
 
   const matches = (label: string) => !q || label.toLowerCase().includes(q)
 
-  const blocks = BLOCK_NAMES.filter(matches)
-  const visibleBlocks = q ? blocks : blocks.slice(0, 6)
+  const blocks = (tab === 'Elec' ? ['Light', 'Window', 'Door'] : tab === 'Mech' ? ['Car', 'Table', 'Stairs'] : tab === 'AEC' ? ['Door', 'Window', 'Stairs', 'Bed', 'Sofa', 'Table', 'Toilet', 'Sink', 'Stove'] : BLOCK_NAMES).filter(matches)
+  const visibleBlocks = q || tab !== 'Model' ? blocks : blocks.slice(0, 6)
+  const symbols = SYMBOL_NAMES.filter(matches)
   const hatches: { id: HatchSwatch; label: string }[] = [
     { id: 'concrete', label: 'Concrete' },
     { id: 'brick', label: 'Brick' },
@@ -167,6 +174,19 @@ export default function LeftToolPalettes({
         )}
       </div>
 
+      <div className="flex gap-0.5 border-b border-[#242c3c] px-1.5 py-1 text-[9px]">
+        {(['Model', 'AEC', 'Elec', 'Mech'] as PaletteTab[]).map((t) => (
+          <button
+            key={t}
+            type="button"
+            onClick={() => setTab(t)}
+            className={`flex-1 rounded px-1 py-0.5 font-medium transition ${tab === t ? 'bg-[#1e3a5f] text-white' : 'text-[#8892a6] hover:bg-[#192233] hover:text-white'}`}
+          >
+            {t}
+          </button>
+        ))}
+      </div>
+
       <div className="border-b border-[#242c3c] p-1.5">
         <input
           value={query}
@@ -195,9 +215,34 @@ export default function LeftToolPalettes({
           </div>
         )}
 
+        {symbols.length > 0 && (
+          <div>
+            <SectionHead name="Symbols" />
+            {open.Symbols && (
+              <div className="grid grid-cols-4 gap-1 pb-1">
+                {symbols.map((name) =>
+                  tileBtn(
+                    activeTool === 'block_place' && activeBlock === name,
+                    () => onPickBlock(name),
+                    <BlockMiniIcon name={name} />,
+                    name === 'NorthArrow' ? 'North' : name,
+                  ),
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
         {hatches.length > 0 && (
           <div>
-            <SectionHead name="Hatches" />
+            <div className="flex items-center justify-between">
+              <SectionHead name="Hatches" />
+              {onOpenHatchDialog && (
+                <button type="button" onClick={onOpenHatchDialog} className="text-[8.5px] text-[#93c5fd] hover:underline">
+                  More…
+                </button>
+              )}
+            </div>
             {open.Hatches && (
               <div className="grid grid-cols-3 gap-1 pb-1">
                 {hatches.map((h) =>

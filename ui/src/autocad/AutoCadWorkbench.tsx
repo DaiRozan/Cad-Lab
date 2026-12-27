@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { blockArcPath, getBlockDef } from './blocks'
+import { DesignCenterDialog, DimensionStyleDialog, HatchGradientDialog, InsertBlockDialog } from './CadDialogs'
 import CadViewport3D from './CadViewport3D'
 import { COMMAND_ALIASES, COMMAND_HELP, parseCoordInput } from './commands'
 import { exportDocToDxf, exportDocToSvg, importDxfText } from './dxfIO'
 import {
   applyOrthoPolar,
   auditDrawing,
+  build15x10MetricPlan,
+  build36x24Plan,
   buildRevCloudPath,
   buildStarterFloorPlan,
   computeAngleDeg,
@@ -96,6 +99,12 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
   const [ribbonTab, setRibbonTab] = useState<RibbonTab>('Home')
   const [showLeftPalette, setShowLeftPalette] = useState(true)
   const [showPlotModal, setShowPlotModal] = useState(false)
+  const [showHatchDlg, setShowHatchDlg] = useState(false)
+  const [showDimStyleDlg, setShowDimStyleDlg] = useState(false)
+  const [showInsertDlg, setShowInsertDlg] = useState(false)
+  const [showDesignCenter, setShowDesignCenter] = useState(false)
+  const [vpMode, setVpMode] = useState<'single' | '2v' | '2h'>('single')
+  const [matchSource, setMatchSource] = useState<CadEntity | null>(null)
   const [workspaceMode, setWorkspaceMode] = useState<'Drafting & Annotation' | '3D Modeling'>('Drafting & Annotation')
   const [searchQuery, setSearchQuery] = useState('')
   const [annoScale, setAnnoScale] = useState('1:1')
@@ -682,6 +691,35 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
     [doc, selectedIds, pushLog, applyAiPrompt],
   )
 
+  const handleLoadTemplate = useCallback(
+    (tpl: '30x20' | '36x24' | '15x10m') => {
+      const ents = tpl === '36x24' ? build36x24Plan() : tpl === '15x10m' ? build15x10MetricPlan() : buildStarterFloorPlan(30, 20, 2)
+      const name = tpl === '36x24' ? 'Plan_36x24' : tpl === '15x10m' ? 'Metric_15x10m' : 'Drawing_30x20'
+      const units = tpl === '15x10m' ? 'm' : 'ft'
+      const nd: CadDocument = { ...createDocument(name, false), units, activeDimStyleId: units === 'm' ? 'iso25' : 'arch-ft', entities: ents }
+      setDocs((prev) => [...prev, nd])
+      setActiveDocId(nd.id)
+      setSelectedIds(new Set())
+      setDraftPoints([])
+      setTimeout(() => {
+        const rect = svgRef.current?.getBoundingClientRect()
+        if (!rect) return
+        const b = drawingBBox(ents)
+        const bw = Math.max(8, b.maxX - b.minX + (units === 'm' ? 2.5 : 5))
+        const bh = Math.max(6, b.maxY - b.minY + (units === 'm' ? 2.5 : 5))
+        setCam({ cx: (b.minX + b.maxX) / 2, cy: (b.minY + b.maxY) / 2, scale: Math.max(4, Math.min(80, Math.min(rect.width / bw, rect.height / bh) * 0.86)) })
+      }, 40)
+      pushLog(`Opened template "${name}" (${ents.length} entities, ${units}).`)
+    },
+    [pushLog],
+  )
+
+  const handleGroupSelected = useCallback(() => {
+    if (selectedIds.size < 2) return pushLog('GROUP: select 2 or more objects (Shift+click).')
+    const gid = nextId('grp')
+    commitEntities(doc.entities.map((e) => (selectedIds.has(e.id) ? { ...e, groupId: gid } : e)), `GROUP: linked ${selectedIds.size} object(s) (${gid}).`)
+  }, [selectedIds, doc.entities, commitEntities, pushLog])
+
   const handleCommandSubmit = useCallback(
     (rawInput?: string) => {
       const raw = (rawInput ?? cmdInput).trim()
@@ -697,9 +735,14 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
       const found = COMMAND_ALIASES[key]
       if (!found) return pushLog(`Unknown command "${raw}". Type HELP.`)
       if (found.action === 'tool' && found.tool) {
-        setTool(found.tool); setDraftPoints([]); pushLog(`Command: ${found.label}`)
+        setTool(found.tool); setDraftPoints([]); setMatchSource(null); pushLog(`Command: ${found.label}`)
       } else if (found.cmd === 'erase') handleEraseSelected()
       else if (found.cmd === 'explode') handleExplodeSelected()
+      else if (found.cmd === 'group') handleGroupSelected()
+      else if (found.cmd === 'dimstyle') setShowDimStyleDlg(true)
+      else if (found.cmd === 'hatch_dialog') setShowHatchDlg(true)
+      else if (found.cmd === 'design_center') setShowDesignCenter(true)
+      else if (found.cmd === 'insert_dialog') setShowInsertDlg(true)
       else if (found.cmd === 'undo') handleUndo()
       else if (found.cmd === 'redo') handleRedo()
       else if (found.cmd === 'zoom_extents') handleZoomExtents()
@@ -710,10 +753,10 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
       else if (found.cmd === 'export_dxf') void handleExportDxf()
       else if (found.cmd === 'toggle_3d') handleSetVisualStyle(doc.visualStyle === '2D Wireframe' ? 'Shaded with Edges' : '2D Wireframe')
       else if (found.cmd === 'layers') setShowLeftPalette(true)
-      else if (found.cmd === 'blocks') setShowLeftPalette(true)
+      else if (found.cmd === 'blocks') setShowInsertDlg(true)
       else if (found.cmd === 'help') pushLog(COMMAND_HELP)
     },
-    [cmdInput, draftPoints, tool, doc.visualStyle, finishMultiPoint, applyAiPrompt, finishEntityAt, handleUtility, pushLog, handleEraseSelected, handleExplodeSelected, handleUndo, handleRedo, handleZoomExtents, handleSaveFile, handleOpenFile, handleNewDoc, handleExportDxf, handleSetVisualStyle],
+    [cmdInput, draftPoints, tool, doc.visualStyle, finishMultiPoint, applyAiPrompt, finishEntityAt, handleUtility, pushLog, handleEraseSelected, handleExplodeSelected, handleGroupSelected, handleUndo, handleRedo, handleZoomExtents, handleSaveFile, handleOpenFile, handleNewDoc, handleExportDxf, handleSetVisualStyle],
   )
 
   const handleCanvasPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -752,6 +795,24 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
     }
     if (e.button !== 0) return
     const pt = snap ? snap.point : applyOrthoPolar(screenToWorld(e.clientX, e.clientY), draftPoints[draftPoints.length - 1] ?? null, settings)
+    if (tool === 'matchprop') {
+      const hit = [...doc.entities].reverse().find((ent) => hitTestEntity(ent, pt, 12 / cam.scale))
+      if (!hit) return pushLog('MATCHPROP: click an entity.')
+      if (!matchSource) {
+        setMatchSource(hit)
+        pushLog(`MATCHPROP source picked (${hit.layerId}). Now click target entity.`)
+      } else {
+        commitEntities(
+          doc.entities.map((ent) =>
+            ent.id === hit.id
+              ? { ...ent, layerId: matchSource.layerId, color: matchSource.color, linetype: matchSource.linetype, lineweight: matchSource.lineweight }
+              : ent,
+          ),
+          `MATCHPROP applied layer "${matchSource.layerId}" & style.`,
+        )
+      }
+      return
+    }
     if (tool === 'select') {
       const hit = [...doc.entities].reverse().find((ent) => hitTestEntity(ent, pt, 12 / cam.scale))
       if (!hit) setSelectedIds(new Set())
@@ -915,11 +976,12 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
             {ribbonBtn('dimension', 'Dimension', '↔')}
             {ribbonBtn('leader', 'Leader', '↗')}
             {ribbonBtn('table', 'Table', '▦')}
+            <button type="button" onClick={() => setShowDimStyleDlg(true)} className="ml-0.5 rounded bg-[#1f293d] px-1.5 py-1 text-[8.5px] text-[#93c5fd] hover:bg-[#2a3852]">DimStyle</button>
           </div>
           <span className="text-center text-[8.5px] text-[#7c889e]">Annotation</span>
         </div>
 
-        {/* Layers */}
+        {/* Layers / Block / Hatch */}
         <div className="flex flex-col justify-between border-r border-[#2b3446] pr-2.5">
           <div className="flex items-center gap-1 pt-0.5">
             <select
@@ -929,18 +991,18 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
             >
               {doc.layers.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
             </select>
-            <button type="button" onClick={() => setShowLeftPalette((v) => !v)} className="rounded bg-[#1f293d] px-2 py-1 text-[9.5px] text-[#e2e8f0] hover:bg-[#2a3852]">
-              Palettes
-            </button>
+            <button type="button" onClick={() => setShowInsertDlg(true)} className="rounded bg-[#1f293d] px-1.5 py-1 text-[9.5px] text-[#e2e8f0] hover:bg-[#2a3852]">Insert</button>
+            <button type="button" onClick={() => setShowHatchDlg(true)} className="rounded bg-[#1f293d] px-1.5 py-1 text-[9.5px] text-[#e2e8f0] hover:bg-[#2a3852]">Hatch</button>
           </div>
-          <span className="text-center text-[8.5px] text-[#7c889e]">Layers</span>
+          <span className="text-center text-[8.5px] text-[#7c889e]">Layers &amp; Block</span>
         </div>
 
         {/* Utilities */}
         <div className="flex flex-col justify-between border-r border-[#2b3446] pr-2.5">
           <div className="flex items-center gap-1 pt-0.5">
-            <button type="button" onClick={() => handleUtility('measure')} className="rounded bg-[#1f293d] px-2 py-1 text-[9.5px] text-[#e2e8f0] hover:bg-[#2a3852]">Measure</button>
-            <button type="button" onClick={() => handleUtility('check')} className="rounded bg-[#1f293d] px-2 py-1 text-[9.5px] text-[#e2e8f0] hover:bg-[#2a3852]">Check</button>
+            <button type="button" onClick={() => { setTool('matchprop'); setMatchSource(null); pushLog('MATCHPROP: click source object.') }} className={`rounded px-1.5 py-1 text-[9.5px] ${tool === 'matchprop' ? 'bg-[#1d4ed8] text-white' : 'bg-[#1f293d] text-[#e2e8f0] hover:bg-[#2a3852]'}`}>Match</button>
+            <button type="button" onClick={handleGroupSelected} className="rounded bg-[#1f293d] px-1.5 py-1 text-[9.5px] text-[#e2e8f0] hover:bg-[#2a3852]">Group</button>
+            <button type="button" onClick={() => setShowDesignCenter(true)} className="rounded bg-[#1f293d] px-1.5 py-1 text-[9.5px] text-[#93c5fd] hover:bg-[#2a3852]">Design Ctr</button>
           </div>
           <span className="text-center text-[8.5px] text-[#7c889e]">Utilities</span>
         </div>
@@ -983,6 +1045,7 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
             onSelectTool={(t) => { setTool(t); setDraftPoints([]); pushLog(`Command: ${t.toUpperCase()}`) }}
             onPickBlock={(name) => { setActiveBlock(name); setTool('block_place'); setDraftPoints([]); pushLog(`INSERT ${name} — click canvas to place.`) }}
             onPickHatch={handlePickHatch}
+            onOpenHatchDialog={() => setShowHatchDlg(true)}
             onCollapse={() => setShowLeftPalette(false)}
           />
         )}
@@ -1033,7 +1096,7 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
               {tool !== 'select' && <span className="ml-2 rounded bg-[#1d4ed8]/80 px-1.5 py-0.5 text-[9px] text-white">{tool.toUpperCase()}</span>}
             </div>
 
-            {/* ViewCube */}
+            {/* ViewCube + Compact Navigation Bar */}
             <div className="absolute top-2.5 right-3 z-10 flex flex-col items-center gap-1 text-[9.5px] text-[#cbd5e1]">
               <div className="relative grid h-[82px] w-[82px] place-items-center">
                 <span className="absolute top-0 text-[8.5px] font-semibold">N</span>
@@ -1049,9 +1112,19 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
                 </button>
               </div>
               <span className="rounded border border-[#334155] bg-[#121722] px-1.5 py-0.5 text-[8.5px]">WCS ▾</span>
+              <div className="mt-1 flex flex-col gap-0.5 rounded border border-[#2d374c] bg-[#0e1420]/90 p-0.5 text-[9.5px] shadow-lg">
+                <button type="button" title="Zoom In" onClick={() => setCam((c) => ({ ...c, scale: Math.min(120, c.scale * 1.2) }))} className="rounded px-1.5 py-0.5 hover:bg-[#1e3a5f]">+</button>
+                <button type="button" title="Zoom Out" onClick={() => setCam((c) => ({ ...c, scale: Math.max(4, c.scale * 0.82) }))} className="rounded px-1.5 py-0.5 hover:bg-[#1e3a5f]">−</button>
+                <button type="button" title="Zoom Extents" onClick={handleZoomExtents} className="rounded px-1.5 py-0.5 hover:bg-[#1e3a5f]">⊡</button>
+                <button type="button" title="Pan" onClick={() => setTool((t) => (t === 'pan' ? 'select' : 'pan'))} className={`rounded px-1.5 py-0.5 ${tool === 'pan' ? 'bg-[#1d4ed8] text-white' : 'hover:bg-[#1e3a5f]'}`}>✋</button>
+                <button type="button" title="Single Viewport" onClick={() => setVpMode('single')} className={`rounded px-1 py-0.5 text-[8px] ${vpMode === 'single' ? 'bg-[#1e3a5f] text-[#93c5fd]' : 'hover:bg-[#1e3a5f]'}`}>1</button>
+                <button type="button" title="2 Vertical Viewports (2D + 3D)" onClick={() => setVpMode('2v')} className={`rounded px-1 py-0.5 text-[8px] ${vpMode === '2v' ? 'bg-[#1e3a5f] text-[#93c5fd]' : 'hover:bg-[#1e3a5f]'}`}>2V</button>
+                <button type="button" title="2 Horizontal Viewports (2D + 3D)" onClick={() => setVpMode('2h')} className={`rounded px-1 py-0.5 text-[8px] ${vpMode === '2h' ? 'bg-[#1e3a5f] text-[#93c5fd]' : 'hover:bg-[#1e3a5f]'}`}>2H</button>
+              </div>
             </div>
 
-            {doc.visualStyle !== '2D Wireframe' && doc.layout === 'Model' ? (
+            <div className={`grid h-full w-full ${vpMode === '2v' ? 'grid-cols-2 divide-x divide-[#2d374c]' : vpMode === '2h' ? 'grid-rows-2 divide-y divide-[#2d374c]' : 'grid-cols-1'}`}>
+            {doc.visualStyle !== '2D Wireframe' && doc.layout === 'Model' && vpMode === 'single' ? (
               <CadViewport3D doc={doc} selectedIds={selectedIds} onSelect={(id) => setSelectedIds(id ? new Set([id]) : new Set())} />
             ) : (
               <svg
@@ -1091,6 +1164,25 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
                     <rect width="0.8" height="0.8" fill="#1e293b" fillOpacity="0.45" />
                     <line x1="0" y1="0" x2="0" y2="0.8" stroke="#cbd5e1" strokeWidth="0.06" opacity="0.75" />
                   </pattern>
+                  <pattern id="hatch-angle" width="0.9" height="0.9" patternUnits="userSpaceOnUse">
+                    <path d="M0 0h0.9M0 0v0.9" stroke="#38bdf8" strokeWidth="0.06" opacity="0.75" />
+                  </pattern>
+                  <pattern id="hatch-ansi31" width="0.8" height="0.8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                    <line x1="0" y1="0" x2="0" y2="0.8" stroke="#38bdf8" strokeWidth="0.055" opacity="0.8" />
+                  </pattern>
+                  <pattern id="hatch-ansi32" width="1.1" height="1.1" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                    <path d="M0 0v1.1M0.28 0v1.1" stroke="#cbd5e1" strokeWidth="0.05" opacity="0.8" />
+                  </pattern>
+                  <pattern id="hatch-ansi33" width="0.9" height="0.9" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                    <line x1="0" y1="0" x2="0" y2="0.9" stroke="#fde047" strokeWidth="0.055" strokeDasharray="0.22 0.14" opacity="0.8" />
+                  </pattern>
+                  <pattern id="hatch-ansi34" width="1.2" height="1.2" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                    <path d="M0 0v1.2M0.22 0v1.2M0.44 0v1.2" stroke="#93c5fd" strokeWidth="0.045" opacity="0.8" />
+                  </pattern>
+                  <linearGradient id="hatch-gradient" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.65" />
+                    <stop offset="100%" stopColor="#1e3a8a" stopOpacity="0.75" />
+                  </linearGradient>
                 </defs>
 
                 <g transform="scale(1, -1)">
@@ -1119,17 +1211,24 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
                       </g>
                     )
                     if (e.type === 'rect') {
-                      const fill = e.hatchPattern === 'concrete'
-                        ? 'url(#hatch-concrete)'
-                        : e.hatchPattern === 'brick'
-                          ? 'url(#hatch-brick)'
-                          : e.hatchPattern === 'steel'
-                            ? 'url(#hatch-steel)'
-                            : e.hatchPattern === 'solid'
-                              ? (isSel ? '#38bdf8' : c)
-                              : e.layerId === 'walls'
-                                ? 'rgba(226,232,240,0.08)'
-                                : 'none'
+                      const patMap: Record<string, string> = {
+                        concrete: 'url(#hatch-concrete)',
+                        brick: 'url(#hatch-brick)',
+                        steel: 'url(#hatch-steel)',
+                        angle: 'url(#hatch-angle)',
+                        ansi31: 'url(#hatch-ansi31)',
+                        ansi32: 'url(#hatch-ansi32)',
+                        ansi33: 'url(#hatch-ansi33)',
+                        ansi34: 'url(#hatch-ansi34)',
+                        gradient: 'url(#hatch-gradient)',
+                      }
+                      const fill = e.hatchPattern && patMap[e.hatchPattern]
+                        ? patMap[e.hatchPattern]
+                        : e.hatchPattern === 'solid'
+                          ? (isSel ? '#38bdf8' : e.hatchColor || c)
+                          : e.layerId === 'walls'
+                            ? 'rgba(226,232,240,0.08)'
+                            : 'none'
                       return <rect key={e.id} x={e.x} y={e.y} width={e.w} height={e.h} rx={e.cornerRadius ?? 0} ry={e.cornerRadius ?? 0} fill={fill} fillOpacity={e.hatchPattern === 'solid' ? 0.72 : 1} stroke={c} strokeWidth={sw} strokeDasharray={dash} />
                     }
                     if (e.type === 'revcloud') return <path key={e.id} d={buildRevCloudPath(e.x ?? 0, e.y ?? 0, e.w ?? 2, e.h ?? 2, 1.0)} fill="rgba(74,222,128,0.05)" stroke={c} strokeWidth={sw * 1.1} />
@@ -1229,6 +1328,13 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
                 </g>
               </svg>
             )}
+            {vpMode !== 'single' && (
+              <div className="relative h-full w-full min-h-0 bg-[#0d1016]">
+                <span className="pointer-events-none absolute top-2 left-2 z-10 rounded bg-[#0b0e14]/80 px-1.5 py-0.5 text-[9px] text-[#93c5fd]">Live 3D Iso</span>
+                <CadViewport3D doc={{ ...doc, visualStyle: doc.visualStyle === '2D Wireframe' ? 'Shaded with Edges' : doc.visualStyle }} selectedIds={selectedIds} onSelect={(id) => setSelectedIds(id ? new Set([id]) : new Set())} />
+              </div>
+            )}
+            </div>
 
             {inlineEdit && (
               <div className="fixed z-40 w-60 rounded border border-[#3b82f6] bg-[#141923]/95 p-2 text-xs shadow-2xl" style={{ left: Math.min(inlineEdit.x, window.innerWidth - 260), top: Math.min(inlineEdit.y, window.innerHeight - 100) }}>
@@ -1269,6 +1375,62 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
                 </div>
               </div>
             )}
+
+            {showHatchDlg && (
+              <HatchGradientDialog
+                selectedCount={selectedIds.size}
+                initialPattern={activeHatch}
+                onApply={({ pattern, angle, scale, color, color2 }) => {
+                  const selRects = doc.entities.filter((e) => selectedIds.has(e.id) && e.type === 'rect')
+                  if (selRects.length > 0) {
+                    commitEntities(
+                      doc.entities.map((e) => (selectedIds.has(e.id) && e.type === 'rect' ? { ...e, hatchPattern: pattern, hatchAngle: angle, hatchScale: scale, hatchColor: color, hatchColor2: color2 } : e)),
+                      `HATCH (${pattern.toUpperCase()}, ${angle}°, ×${scale.toFixed(1)}) applied.`,
+                    )
+                  } else {
+                    if (['concrete', 'brick', 'steel'].includes(pattern)) setActiveHatch(pattern as HatchSwatch)
+                    setTool('hatch')
+                    pushLog(`Command: HATCH (${pattern.toUpperCase()}) — click a rectangle.`)
+                  }
+                }}
+                onClose={() => setShowHatchDlg(false)}
+              />
+            )}
+
+            {showDimStyleDlg && (
+              <DimensionStyleDialog
+                styles={doc.dimStyles}
+                activeId={doc.activeDimStyleId}
+                onSetCurrent={(id) => { updateDoc((d) => ({ ...d, activeDimStyleId: id })); pushLog(`DimStyle → ${doc.dimStyles.find((s) => s.id === id)?.name}`) }}
+                onAddStyle={(ns) => { updateDoc((d) => ({ ...d, dimStyles: [...d.dimStyles, ns], activeDimStyleId: ns.id })); pushLog(`Created DimStyle "${ns.name}".`) }}
+                onUpdateStyle={(id, patch) => updateDoc((d) => ({ ...d, dimStyles: d.dimStyles.map((s) => (s.id === id ? { ...s, ...patch } : s)) }))}
+                onClose={() => setShowDimStyleDlg(false)}
+              />
+            )}
+
+            {showInsertDlg && (
+              <InsertBlockDialog
+                onInsertExact={({ blockName, x, y, scale, rotationDeg }) => {
+                  const def = getBlockDef(blockName)
+                  commitEntities(
+                    [...doc.entities, { id: nextId('b'), type: 'block', layerId: def?.defaultLayer ?? doc.activeLayerId, color: 'ByLayer', linetype: 'ByLayer', lineweight: 0, transparency: 0, material: 'ByLayer', thickness: blockName === 'Door' ? 7 : 2.2, blockName, x, y, scale, rotation: (rotationDeg * Math.PI) / 180, label: blockName }],
+                    `INSERT ${blockName} at (${x}, ${y}), scale ${scale}.`,
+                  )
+                }}
+                onPickOnScreen={(blockName) => { setActiveBlock(blockName); setTool('block_place'); pushLog(`INSERT ${blockName} — click canvas to place.`) }}
+                onClose={() => setShowInsertDlg(false)}
+              />
+            )}
+
+            {showDesignCenter && (
+              <DesignCenterDialog
+                docs={docs}
+                onLoadTemplate={handleLoadTemplate}
+                onSelectDoc={(id) => setActiveDocId(id)}
+                onPickBlock={(name) => { setActiveBlock(name); setTool('block_place'); pushLog(`INSERT ${name} — click canvas to place.`) }}
+                onClose={() => setShowDesignCenter(false)}
+              />
+            )}
           </div>
 
           {/* Model / Layout Tabs */}
@@ -1282,6 +1444,9 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
               <button type="button" onClick={handleNewDoc} className="px-1.5 text-[#8892a6] hover:text-white">+</button>
             </div>
             <div className="flex items-center gap-1 text-[9.5px]">
+              <button type="button" onClick={() => setShowDimStyleDlg(true)} className="rounded bg-[#151c28] px-1.5 py-0.5 text-[#cbd5e1] hover:bg-[#1e3a5f] hover:text-white">DimStyle</button>
+              <button type="button" onClick={() => setShowHatchDlg(true)} className="rounded bg-[#151c28] px-1.5 py-0.5 text-[#cbd5e1] hover:bg-[#1e3a5f] hover:text-white">Hatch</button>
+              <button type="button" onClick={() => setShowDesignCenter(true)} className="rounded bg-[#151c28] px-1.5 py-0.5 text-[#cbd5e1] hover:bg-[#1e3a5f] hover:text-white">Templates</button>
               {(['check', 'list', 'id', 'area', 'measure', 'ai'] as const).map((u) => (
                 <button key={u} type="button" onClick={() => handleUtility(u)} className="rounded bg-[#151c28] px-1.5 py-0.5 uppercase text-[#93c5fd] hover:bg-[#1e3a5f] hover:text-white">
                   {u === 'measure' ? 'Dist' : u}
@@ -1361,7 +1526,7 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
               setWorkspaceMode(mode)
               handleSetVisualStyle(mode === '3D Modeling' ? 'Shaded with Edges' : '2D Wireframe')
             }}
-            className="hidden h-5 shrink-0 whitespace-nowrap rounded border border-[#2a3346] bg-[#131823] px-1.5 text-[9.5px] leading-none text-[#e2e8f0] sm:block"
+            className="hidden h-5 min-w-[144px] shrink-0 whitespace-nowrap rounded border border-[#2a3346] bg-[#131823] px-1.5 pr-4 text-[9.5px] leading-none text-[#e2e8f0] sm:block"
           >
             <option value="Drafting & Annotation">Drafting &amp; Annotation</option>
             <option value="3D Modeling">3D Modeling</option>

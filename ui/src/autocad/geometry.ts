@@ -794,6 +794,110 @@ export function buildStarterFloorPlan(width = 30, depth = 20, bhk = 2): CadEntit
   return els
 }
 
+// Template 2: 36'-0" × 24'-0" architectural plan with Stairs & Balcony (inspired by media_1798369708622 / e72e8810)
+export function build36x24Plan(): CadEntity[] {
+  const w = 36, d = 24, wt = 0.55, it = 0.36
+  const els: CadEntity[] = []
+  const base = { color: 'ByLayer', linetype: 'ByLayer' as const, lineweight: 0, transparency: 0, material: 'ByLayer' }
+  const addWall = (x: number, y: number, ww: number, hh: number, label: string) =>
+    els.push({ ...base, id: nextId('w'), type: 'rect', layerId: 'walls', thickness: 9.0, x, y, w: ww, h: hh, label })
+  const addCol = (cx: number, cy: number) =>
+    els.push({ ...base, id: nextId('col'), type: 'rect', layerId: 'walls', color: '#ef4444', hatchPattern: 'solid', thickness: 9.5, x: cx - 0.45, y: cy - 0.45, w: 0.9, h: 0.9, label: 'Column' })
+  const addText = (x: number, y: number, text: string, fs = 0.85) =>
+    els.push({ ...base, id: nextId('t'), type: 'text', layerId: 'text', thickness: 0, x, y, text, fontSize: fs, label: text })
+  const addBlock = (blockName: string, x: number, y: number, rotation = 0, scale = 1.9, layerId = 'furniture', color = '#cbd5e1') =>
+    els.push({ ...base, id: nextId('b'), type: 'block', layerId, color, thickness: blockName === 'Door' ? 7 : 2.2, blockName, x, y, rotation, scale, label: blockName })
+
+  // Outer shell + exact room splits: Top (10+12+14=36, h=12), Bottom (18+8+4+6=36, h=12)
+  addWall(0, 0, w, wt, 'South Wall'); addWall(0, d - wt, w, wt, 'North Wall')
+  addWall(0, wt, wt, d - 2 * wt, 'West Wall'); addWall(w - wt, wt, wt, d - 2 * wt, 'East Wall')
+  addWall(wt, 12 - it / 2, w - 2 * wt, it, 'Mid Horizontal Wall')
+  addWall(10, 12, it, 12 - wt, 'Kitchen/Dining Wall')
+  addWall(22, 12, it, 12 - wt, 'Dining/Bedroom Wall')
+  addWall(18, wt, it, 12 - wt, 'Living/Bath Wall')
+  addWall(26, wt, it, 12 - wt, 'Bath/Balcony Wall')
+  addWall(30, wt, it, 12 - wt, 'Balcony/Stair Wall')
+
+  ;[[0.35, 0.35], [w - 0.35, 0.35], [0.35, d - 0.35], [w - 0.35, d - 0.35], [10, 12], [22, 12], [18, 12], [26, 12]].forEach(([cx, cy]) => addCol(cx, cy))
+
+  addText(5.2, 19.2, 'Kitchen'); addText(5.2, 17.8, "(10' × 12')", 0.6)
+  addText(16.0, 20.5, 'Dining'); addText(16.0, 19.1, "(12' × 12')", 0.6)
+  addText(29.0, 16.5, 'Bedroom'); addText(29.0, 15.1, "(14' × 12')", 0.6)
+  addText(9.2, 8.2, 'Living Room'); addText(9.2, 6.8, "(18' × 12')", 0.6)
+  addText(22.1, 7.6, 'Bathroom'); addText(22.1, 6.2, "(8' × 12')", 0.56)
+  addText(28.0, 6.5, 'Balcony', 0.72); addText(28.0, 5.2, "(4' × 12')", 0.5)
+
+  addBlock('Stove', 2.0, 21.5, 0, 1.7)
+  addBlock('Sink', 2.0, 14.5, Math.PI / 2, 1.8)
+  addBlock('Table', 16.0, 15.2, 0, 2.0)
+  addBlock('Bed', 29.0, 20.6, 0, 2.1)
+  addBlock('Sofa', 7.5, 2.5, 0, 2.8)
+  addBlock('Toilet', 22.1, 2.6, Math.PI / 2, 2.0)
+  addBlock('Plant', 28.0, 2.2, 0, 2.1, 'furniture', '#4ade80')
+  addBlock('Stairs', 33.1, 6.0, 0, 3.0, 'walls', '#e2e8f0')
+  addBlock('NorthArrow', w + 4.0, d - 3.0, 0, 2.2, 'dimensions', '#e2e8f0')
+
+  addBlock('Door', 13.5, 11.1, -Math.PI / 2, 2.3, 'doors', '#3b82f6')
+  addBlock('Door', 24.5, 11.1, -Math.PI / 2, 2.3, 'doors', '#3b82f6')
+  addBlock('Window', 5.0, d - 0.28, 0, 2.9, 'windows', '#38bdf8')
+  addBlock('Window', 16.0, d - 0.28, 0, 2.9, 'windows', '#38bdf8')
+  addBlock('Window', 29.0, d - 0.28, 0, 3.0, 'windows', '#38bdf8')
+  addBlock('Window', 8.0, 0.28, 0, 3.2, 'windows', '#38bdf8')
+
+  els.push({ ...base, id: nextId('d'), type: 'dimension', layerId: 'dimensions', color: '#f8fafc', thickness: 0, x: 0, y: d, x2: w, y2: d, dimOffset: 2.2, label: "36'-0\"" })
+  els.push({ ...base, id: nextId('d'), type: 'dimension', layerId: 'dimensions', color: '#f8fafc', thickness: 0, x: 0, y: 0, x2: 0, y2: d, dimOffset: 2.2, label: "24'-0\"" })
+  return els
+}
+
+// Template 3: 15.0m × 10.0m (15000 × 10000 mm) Metric 3BHK plan (inspired by media_1798369708539)
+export function build15x10MetricPlan(): CadEntity[] {
+  const w = 15, d = 10, wt = 0.25, it = 0.16
+  const els: CadEntity[] = []
+  const base = { color: 'ByLayer', linetype: 'ByLayer' as const, lineweight: 0, transparency: 0, material: 'ByLayer' }
+  const addWall = (x: number, y: number, ww: number, hh: number, label: string) =>
+    els.push({ ...base, id: nextId('w'), type: 'rect', layerId: 'walls', thickness: 2.85, x, y, w: ww, h: hh, label })
+  const addCol = (cx: number, cy: number) =>
+    els.push({ ...base, id: nextId('col'), type: 'rect', layerId: 'walls', color: '#ef4444', hatchPattern: 'solid', thickness: 3.0, x: cx - 0.18, y: cy - 0.18, w: 0.36, h: 0.36, label: 'Column' })
+  const addText = (x: number, y: number, text: string, fs = 0.42) =>
+    els.push({ ...base, id: nextId('t'), type: 'text', layerId: 'text', thickness: 0, x, y, text, fontSize: fs, label: text })
+  const addBlock = (blockName: string, x: number, y: number, rotation = 0, scale = 0.9, layerId = 'furniture', color = '#cbd5e1') =>
+    els.push({ ...base, id: nextId('b'), type: 'block', layerId, color, thickness: blockName === 'Door' ? 2.1 : 0.75, blockName, x, y, rotation, scale, label: blockName })
+
+  addWall(0, 0, w, wt, 'South Wall'); addWall(0, d - wt, w, wt, 'North Wall')
+  addWall(0, wt, wt, d - 2 * wt, 'West Wall'); addWall(w - wt, wt, wt, d - 2 * wt, 'East Wall')
+  addWall(4.2, wt, it, d - 2 * wt, 'Kitchen/Living Divider')
+  addWall(7.5, wt, it, d - 2 * wt, 'Core Wall')
+  addWall(wt, 4.6, 7.5 - wt, it, 'Horiz Left Wall')
+  addWall(7.5 + it, 4.8, 7.5 - it - wt, it, 'Horiz Right Wall')
+  addWall(11.3, 4.8, it, d - 4.8 - wt, 'Bed1/Bed2 Wall')
+
+  ;[[0.15, 0.15], [w - 0.15, 0.15], [0.15, d - 0.15], [w - 0.15, d - 0.15], [7.5, 4.8], [7.5, d - 0.15], [7.5, 0.15]].forEach(([cx, cy]) => addCol(cx, cy))
+
+  addText(2.2, 8.2, 'Kitchen'); addText(2.2, 7.5, '(4.2 × 5.2 m)', 0.3)
+  addText(5.85, 7.4, 'Living & Dining'); addText(5.85, 6.7, '(3.3 × 5.2 m)', 0.3)
+  addText(9.4, 6.9, 'Master Bed'); addText(9.4, 6.2, '(3.8 × 5.0 m)', 0.3)
+  addText(13.1, 6.9, 'Bedroom 2'); addText(13.1, 6.2, '(3.7 × 5.0 m)', 0.3)
+  addText(3.9, 2.8, 'Living Room'); addText(3.9, 2.1, '(7.3 × 4.6 m)', 0.3)
+  addText(11.2, 3.0, 'Bedroom 3'); addText(11.2, 2.3, '(7.3 × 4.8 m)', 0.3)
+
+  addBlock('Stove', 0.9, 9.1, 0, 0.78); addBlock('Sink', 0.9, 5.7, Math.PI / 2, 0.8)
+  addBlock('Table', 2.2, 6.0, 0, 0.85)
+  addBlock('Bed', 9.4, 8.6, 0, 0.9)
+  addBlock('Bed', 13.1, 8.6, 0, 0.9)
+  addBlock('Bed', 12.8, 1.8, Math.PI / 2, 0.9)
+  addBlock('Sofa', 2.5, 1.2, 0, 1.1)
+  addBlock('Plant', 6.5, 1.0, 0, 0.85, 'furniture', '#4ade80')
+  addBlock('Plant', 14.0, 0.9, 0, 0.85, 'furniture', '#4ade80')
+  addBlock('Door', 8.3, 4.3, -Math.PI / 2, 0.95, 'doors', '#3b82f6')
+  addBlock('Window', 2.1, d - 0.12, 0, 1.3, 'windows', '#38bdf8')
+  addBlock('Window', 9.4, d - 0.12, 0, 1.3, 'windows', '#38bdf8')
+  addBlock('Window', 13.1, d - 0.12, 0, 1.3, 'windows', '#38bdf8')
+
+  els.push({ ...base, id: nextId('d'), type: 'dimension', layerId: 'dimensions', color: '#f8fafc', thickness: 0, x: 0, y: d, x2: w, y2: d, dimOffset: 0.95, label: '15.0 m' })
+  els.push({ ...base, id: nextId('d'), type: 'dimension', layerId: 'dimensions', color: '#f8fafc', thickness: 0, x: 0, y: 0, x2: 0, y2: d, dimOffset: 0.95, label: '10.0 m' })
+  return els
+}
+
 export function createDocument(name: string, withStarterPlan = true): CadDocument {
   return {
     id: nextId('doc'),
