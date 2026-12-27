@@ -1,6 +1,6 @@
 // Real AutoCAD DXF R2000 (AC1015) exporter and lightweight importer for desktop/web CAD interoperability
 
-import { nextId, resolveColor } from './geometry'
+import { drawingBBox, formatFeetInches, nextId, resolveColor } from './geometry'
 import type { CadDocument, CadEntity, CadLayer } from './types'
 
 const HEX_TO_ACI: Record<string, number> = {
@@ -94,23 +94,85 @@ export function exportDocToDxf(doc: CadDocument): string {
   return out.join('\n') + '\n'
 }
 
+function escXml(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+}
+
 export function exportDocToSvg(doc: CadDocument, monochrome = false): string {
   const stroke = (el: CadEntity) => (monochrome ? '#111827' : resolveColor(el, doc.layers))
-  const minX = -2
-  const minY = -2
-  const maxX = 18
-  const maxY = 14
-  const body = doc.entities
+  const visible = new Set(doc.layers.filter((l) => l.visible && !l.frozen).map((l) => l.id))
+  const ents = doc.entities.filter((e) => visible.has(e.layerId))
+  const bbox = drawingBBox(ents)
+  const rawW = Math.max(8, bbox.maxX - bbox.minX)
+  const rawH = Math.max(6, bbox.maxY - bbox.minY)
+  const pad = Math.max(2, Math.max(rawW, rawH) * 0.14)
+  const minX = bbox.minX - pad
+  const minY = bbox.minY - pad
+  const maxX = bbox.maxX + pad
+  const maxY = bbox.maxY + pad
+  const maxSpan = Math.max(rawW, rawH)
+  const sw = Math.max(0.03, maxSpan * 0.0028)
+  const swHeavy = sw * 1.45
+
+  const body = ents
     .map((e) => {
       const c = stroke(e)
-      if (e.type === 'line') return `<line x1="${e.x}" y1="${-e.y!}" x2="${e.x2}" y2="${-e.y2!}" stroke="${c}" stroke-width="0.04"/>`
-      if (e.type === 'rect') return `<rect x="${e.x}" y="${-(e.y! + e.h!)}" width="${e.w}" height="${e.h}" fill="none" stroke="${c}" stroke-width="0.05"/>`
-      if (e.type === 'circle') return `<circle cx="${e.x}" cy="${-e.y!}" r="${e.r}" fill="none" stroke="${c}" stroke-width="0.04"/>`
-      if (e.type === 'text') return `<text x="${e.x}" y="${-e.y!}" fill="${c}" font-size="${e.fontSize ?? 0.35}" font-family="Arial">${e.text ?? ''}</text>`
+      if (e.type === 'line') return `<line x1="${e.x}" y1="${-(e.y ?? 0)}" x2="${e.x2}" y2="${-(e.y2 ?? 0)}" stroke="${c}" stroke-width="${sw}"/>`
+      if (e.type === 'rect') return `<rect x="${e.x}" y="${-((e.y ?? 0) + (e.h ?? 0))}" width="${e.w}" height="${e.h}" fill="none" stroke="${c}" stroke-width="${e.layerId === 'walls' ? swHeavy : sw}"/>`
+      if (e.type === 'circle') return `<circle cx="${e.x}" cy="${-(e.y ?? 0)}" r="${e.r}" fill="none" stroke="${c}" stroke-width="${sw}"/>`
+      if (e.type === 'arc') {
+        const cx = e.x ?? 0
+        const cy = e.y ?? 0
+        const r = e.r ?? 1
+        const sa = e.startAngle ?? 0
+        const ea = e.endAngle ?? Math.PI / 2
+        const x1 = cx + r * Math.cos(sa)
+        const y1 = cy + r * Math.sin(sa)
+        const x2 = cx + r * Math.cos(ea)
+        const y2 = cy + r * Math.sin(ea)
+        const large = Math.abs(ea - sa) > Math.PI ? 1 : 0
+        return `<path d="M ${x1} ${-y1} A ${r} ${r} 0 ${large} 0 ${x2} ${-y2}" fill="none" stroke="${c}" stroke-width="${sw}"/>`
+      }
+      if ((e.type === 'polyline' || e.type === 'spline') && e.points?.length) {
+        const pts = e.points.map((p) => `${p.x},${-p.y}`).join(' ')
+        return e.closed
+          ? `<polygon points="${pts}" fill="none" stroke="${c}" stroke-width="${sw}"/>`
+          : `<polyline points="${pts}" fill="none" stroke="${c}" stroke-width="${sw}"/>`
+      }
+      if (e.type === 'text') {
+        const fs = e.fontSize ?? maxSpan * 0.024
+        return `<text x="${e.x}" y="${-(e.y ?? 0)}" fill="${c}" font-size="${fs}" text-anchor="middle" font-family="Arial, sans-serif">${escXml(e.text ?? '')}</text>`
+      }
+      if (e.type === 'dimension') {
+        const x1 = e.x ?? 0
+        const y1 = e.y ?? 0
+        const x2 = e.x2 ?? x1
+        const y2 = e.y2 ?? y1
+        const off = e.dimOffset ?? Math.max(1.2, maxSpan * 0.055)
+        const dx = x2 - x1
+        const dy = y2 - y1
+        const len = Math.hypot(dx, dy) || 1
+        const nx = -dy / len
+        const ny = dx / len
+        const ax1 = x1 + nx * off
+        const ay1 = y1 + ny * off
+        const ax2 = x2 + nx * off
+        const ay2 = y2 + ny * off
+        const label = e.text || (doc.units === 'ft' ? formatFeetInches(len) : `${len.toFixed(2)} ${doc.units}`)
+        const fs = Math.max(0.32, maxSpan * 0.026)
+        return `<g stroke="${c}" stroke-width="${sw * 0.75}" fill="${c}">
+          <line x1="${x1}" y1="${-y1}" x2="${ax1}" y2="${-ay1}" stroke-opacity="0.7"/>
+          <line x1="${x2}" y1="${-y2}" x2="${ax2}" y2="${-ay2}" stroke-opacity="0.7"/>
+          <line x1="${ax1}" y1="${-ay1}" x2="${ax2}" y2="${-ay2}"/>
+          <circle cx="${ax1}" cy="${-ay1}" r="${sw * 1.9}"/>
+          <circle cx="${ax2}" cy="${-ay2}" r="${sw * 1.9}"/>
+          <text x="${(ax1 + ax2) / 2}" y="${-((ay1 + ay2) / 2) - fs * 0.35}" font-size="${fs}" stroke="none" text-anchor="middle" font-family="Arial, sans-serif">${escXml(label)}</text>
+        </g>`
+      }
       return ''
     })
     .join('\n')
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${minX} ${-maxY} ${maxX - minX} ${maxY - minY}" style="background:${monochrome ? '#fff' : '#0f1218'}">\n${body}\n</svg>`
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" preserveAspectRatio="xMidYMid meet" viewBox="${minX} ${-maxY} ${maxX - minX} ${maxY - minY}" style="background:${monochrome ? '#fff' : '#0f1218'}">\n${body}\n</svg>`
 }
 
 // Lightweight DXF ASCII importer for LINE, LWPOLYLINE, CIRCLE, TEXT

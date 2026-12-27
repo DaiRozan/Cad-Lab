@@ -552,114 +552,144 @@ export function trimLineAtIntersections(target: CadEntity, others: CadEntity[], 
   return out
 }
 
-// Create the default 9.0 m x 6.0 m Pro 2026 floor plan matching screenshot
-export function buildStarterFloorPlan(width = 9, depth = 6, bhk = 2): CadEntity[] {
-  const wt = 0.16
-  const it = 0.11
+export function formatFeetInches(feet: number): string {
+  const neg = feet < 0
+  const totalIn = Math.round(Math.abs(feet) * 12)
+  const ft = Math.floor(totalIn / 12)
+  const inch = totalIn % 12
+  return `${neg ? '-' : ''}${ft}'-${inch}"`
+}
+
+// Extend a line's end point toward the nearest crossing segment
+export function extendLineToNearest(target: CadEntity, others: CadEntity[], clickPt: Vec2): CadEntity | null {
+  if (target.type !== 'line') return null
+  const a = { x: target.x ?? 0, y: target.y ?? 0 }
+  const b = { x: target.x2 ?? 0, y: target.y2 ?? 0 }
+  const extendEnd = dist(clickPt, b) <= dist(clickPt, a)
+  const origin = extendEnd ? a : b
+  const dirPt = extendEnd ? b : a
+  const dx = dirPt.x - origin.x
+  const dy = dirPt.y - origin.y
+  const len = Math.hypot(dx, dy) || 1
+  const rayEnd = { x: origin.x + (dx / len) * 200, y: origin.y + (dy / len) * 200 }
+
+  let bestT = Infinity
+  let bestPt: Vec2 | null = null
+  const collectSegs = (e: CadEntity): [Vec2, Vec2][] => {
+    if (e.type === 'line') return [[{ x: e.x ?? 0, y: e.y ?? 0 }, { x: e.x2 ?? 0, y: e.y2 ?? 0 }]]
+    if (e.type === 'rect') {
+      const x = e.x ?? 0, y = e.y ?? 0, w = e.w ?? 0, h = e.h ?? 0
+      return [
+        [{ x, y }, { x: x + w, y }],
+        [{ x: x + w, y }, { x: x + w, y: y + h }],
+        [{ x: x + w, y: y + h }, { x, y: y + h }],
+        [{ x, y: y + h }, { x, y }],
+      ]
+    }
+    return []
+  }
+
+  for (const o of others) {
+    if (o.id === target.id) continue
+    for (const [s1, s2] of collectSegs(o)) {
+      const hit = segmentIntersect(dirPt, rayEnd, s1, s2)
+      if (hit && hit.t < bestT) {
+        bestT = hit.t
+        bestPt = hit.pt
+      }
+    }
+  }
+  if (!bestPt) return null
+  return extendEnd
+    ? { ...target, x2: bestPt.x, y2: bestPt.y }
+    : { ...target, x: bestPt.x, y: bestPt.y }
+}
+
+// Drawing hygiene check for Drawing Utilities -> Check
+export function auditDrawing(doc: CadDocument): string {
+  let zeroLen = 0
+  let lockedCount = 0
+  const lockedIds = new Set(doc.layers.filter((l) => l.locked).map((l) => l.id))
+  const seen = new Set<string>()
+  let dupes = 0
+  for (const e of doc.entities) {
+    if (lockedIds.has(e.layerId)) lockedCount++
+    if (e.type === 'line' && dist({ x: e.x ?? 0, y: e.y ?? 0 }, { x: e.x2 ?? 0, y: e.y2 ?? 0 }) < 1e-3) zeroLen++
+    const sig = `${e.type}:${e.layerId}:${(e.x ?? 0).toFixed(2)},${(e.y ?? 0).toFixed(2)}:${(e.w ?? e.x2 ?? e.r ?? 0).toFixed(2)}`
+    if (seen.has(sig)) dupes++
+    seen.add(sig)
+  }
+  return `CHECK: ${doc.entities.length} entities, ${doc.layers.length} layers, ${zeroLen} zero-len lines, ${dupes} duplicate sigs, ${lockedCount} locked.`
+}
+
+// Create the 30'-0" x 28'-0" architectural floor plan matching media_1798369635086_0e3ce0ad.jpg
+export function buildStarterFloorPlan(width = 30, depth = 28, bhk = 1): CadEntity[] {
+  const wt = 0.65
+  const it = 0.45
   const els: CadEntity[] = []
   const base = { color: 'ByLayer', linetype: 'ByLayer' as const, lineweight: 0, transparency: 0, material: 'ByLayer' }
 
   const addWall = (x: number, y: number, w: number, h: number, label: string) =>
-    els.push({ ...base, id: nextId('w'), type: 'rect', layerId: 'walls', thickness: 2.85, x, y, w, h, label })
+    els.push({ ...base, id: nextId('w'), type: 'rect', layerId: 'walls', thickness: 9.5, x, y, w, h, label })
 
-  const col1 = Number((width / 3).toFixed(2))
-  const col2 = Number(((width * 2) / 3).toFixed(2))
-  const yMid = Number((depth * 0.45).toFixed(2))
+  const splitX = Number((width * 0.43).toFixed(2)) // ~12.9'
+  const kitY = Number((depth * 0.56).toFixed(2)) // ~15.7'
+  const bedY = Number((depth * 0.48).toFixed(2)) // ~13.4'
+  const sideX = Number((width * 0.72).toFixed(2)) // ~21.6'
+  const balcY = Number((depth * 0.25).toFixed(2)) // ~7'
 
-  // Outer perimeter walls (with clean entrance opening at bottom center)
-  addWall(0, 0, width * 0.46, wt, 'South Wall Left')
-  addWall(width * 0.56, 0, width * 0.44, wt, 'South Wall Right')
+  // Outer perimeter walls
+  addWall(0, 0, width, wt, 'South Exterior Wall')
   addWall(0, depth - wt, width, wt, 'North Exterior Wall')
   addWall(0, wt, wt, depth - 2 * wt, 'West Exterior Wall')
   addWall(width - wt, wt, wt, depth - 2 * wt, 'East Exterior Wall')
 
-  // Interior walls creating 3 top rooms + 2 bottom rooms
-  addWall(col1, yMid, it, depth - yMid - wt, 'Kitchen / Bed Divider')
-  addWall(col2, wt, it, depth - 2 * wt, 'Living Core Wall')
-  addWall(wt, yMid, col1 - wt, it, 'Kitchen Bottom Wall')
-  addWall(col1 + it, yMid, col2 - col1 - it, it, 'Center Bed Bottom Wall')
-  addWall(col2 + it, yMid, width - col2 - it - wt, it, 'Living Bottom Wall')
+  // Interior walls
+  addWall(splitX, wt, it, depth - 2 * wt, 'Core Vertical Wall')
+  addWall(wt, kitY, splitX - wt, it, 'Kitchen / Living Wall')
+  addWall(splitX + it, bedY, width - splitX - it - wt, it, 'Bedroom Bottom Wall')
+  addWall(sideX, wt, it, bedY - wt, 'Toilet / Balcony Wall')
+  addWall(sideX + it, balcY, width - sideX - it - wt, it, 'Toilet / Balcony Divider')
 
-  // Small red structural corner markers (signature Pro 2026 look)
-  const corners = [
-    [0, 0], [width - 0.16, 0], [0, depth - 0.16], [width - 0.16, depth - 0.16],
-    [col1, depth - 0.16], [col2, depth - 0.16], [col2, 0],
-  ]
-  for (const [cx, cy] of corners) {
-    els.push({ ...base, id: nextId('c'), type: 'rect', layerId: 'walls', color: '#ef4444', thickness: 2.9, x: cx, y: cy, w: 0.16, h: 0.16, label: 'Column' })
-  }
-
-  const addText = (x: number, y: number, text: string, fontSize = 0.28, layerId = '0') =>
+  const addText = (x: number, y: number, text: string, fontSize = 0.92, layerId = '0') =>
     els.push({ ...base, id: nextId('t'), type: 'text', layerId, thickness: 0, x, y, text, fontSize, label: text })
 
-  const topH = depth - wt - yMid - it
-  const botH = yMid - wt
+  addText(3.6, 22.8, 'Kitchen', 0.95, '0')
+  addText(3.1, 21.1, "(10' × 12')", 0.72, '0')
 
-  addText(0.95, yMid + it + topH * 0.45, 'Kitchen', 0.28, '0')
-  addText(0.75, yMid + it + topH * 0.30, `(3.0 × ${topH.toFixed(1)} m)`, 0.18, '0')
+  addText(17.2, 22.8, bhk >= 3 ? 'Master Bed' : 'Bedroom', 0.95, '0')
+  addText(16.9, 21.1, "(12' × 14')", 0.72, '0')
 
-  addText(col1 + 0.9, yMid + it + topH * 0.45, bhk >= 3 ? 'Master Bed' : 'Bedroom', 0.28, '0')
-  addText(col1 + 0.72, yMid + it + topH * 0.30, `(3.0 × ${topH.toFixed(1)} m)`, 0.18, '0')
+  addText(4.2, 9.2, 'Living Room', 0.95, '0')
+  addText(4.8, 7.6, "(15' × 16')", 0.72, '0')
 
-  addText(col2 + 0.75, yMid + it + topH * 0.45, 'Living Room', 0.28, '0')
-  addText(col2 + 0.85, yMid + it + topH * 0.30, `(3.0 × ${topH.toFixed(1)} m)`, 0.18, '0')
+  addText(23.8, 10.6, 'Toilet', 0.88, '0')
+  addText(23.4, 9.2, "(7' × 8')", 0.65, '0')
 
-  addText(2.7, wt + botH * 0.48, 'Dining', 0.28, '0')
-  addText(2.4, wt + botH * 0.30, `(6.0 × ${botH.toFixed(1)} m)`, 0.18, '0')
-
-  addText(col2 + 0.9, wt + botH * 0.48, 'Bedroom', 0.28, '0')
-  addText(col2 + 0.72, wt + botH * 0.30, `(3.0 × ${botH.toFixed(1)} m)`, 0.18, '0')
+  addText(23.4, 4.4, 'Balcony', 0.88, '0')
+  addText(23.2, 3.0, "(5' × 10')", 0.65, '0')
 
   const addBlock = (blockName: string, x: number, y: number, rotation = 0, scale = 1, layerId = 'furniture') =>
-    els.push({ ...base, id: nextId('b'), type: 'block', layerId, thickness: blockName === 'Door' ? 2.1 : 0.75, blockName, x, y, rotation, scale, label: blockName })
+    els.push({ ...base, id: nextId('b'), type: 'block', layerId, thickness: blockName === 'Door' ? 7 : 2.5, blockName, x, y, rotation, scale, label: blockName })
 
-  // Doors & Windows
-  addBlock('Door', width * 0.51, 0.45, 0, 0.88, 'doors')
-  addBlock('Door', col1 - 0.55, yMid - 0.38, Math.PI, 0.82, 'doors')
-  addBlock('Door', col2 - 0.35, yMid + 0.48, Math.PI / 2, 0.82, 'doors')
-  addBlock('Window', 1.5, 0.08, 0, 0.85, 'windows')
-  addBlock('Window', col1 + 1.5, depth - 0.08, 0, 0.9, 'windows')
-  addBlock('Window', col2 + 1.5, depth - 0.08, 0, 0.9, 'windows')
-  addBlock('Window', width - 0.08, 1.4, Math.PI / 2, 0.75, 'windows')
+  // Doors & Windows matching screenshot
+  addBlock('Door', 9.2, 14.3, Math.PI, 2.7, 'doors')
+  addBlock('Door', 15.6, 12.1, Math.PI, 2.5, 'doors')
+  addBlock('Door', 20.5, 10.2, -Math.PI / 2, 2.1, 'doors')
+  addBlock('Window', 6.5, depth - 0.32, 0, 2.8, 'windows')
+  addBlock('Window', 21.2, depth - 0.32, 0, 3.1, 'windows')
+  addBlock('Window', 5.2, 0.32, 0, 2.6, 'windows')
+  addBlock('Window', 11.4, 0.32, 0, 2.6, 'windows')
+  addBlock('Window', 17.6, 0.32, 0, 2.6, 'windows')
 
-  // Kitchen / Bedroom / Living / Dining blocks
-  addBlock('Stove', 0.52, depth - 0.95, Math.PI / 2, 0.85, 'furniture')
-  addBlock('Sink', 1.35, depth - 0.45, 0, 0.8, 'furniture')
-  addBlock('Table', 1.25, 1.35, 0, 0.88, 'furniture')
-  addBlock('Bed', col1 + 1.45, depth - 1.15, 0, 0.82, 'furniture')
-  addBlock('Sofa', col2 + 1.45, depth - 0.75, 0, 0.85, 'furniture')
-  addBlock('Bed', width - 1.15, 1.35, Math.PI / 2, 0.82, 'furniture')
-
-  // Overall Linear Dimensions matching screenshot (9.0 m top, 6.0 m left)
+  // Dimensions (30'-0" top, 28'-0" left)
   els.push({
-    ...base,
-    id: nextId('d'),
-    type: 'dimension',
-    layerId: 'dimensions',
-    color: '#f8fafc',
-    thickness: 0,
-    x: 0,
-    y: depth,
-    x2: width,
-    y2: depth,
-    dimStyleId: 'iso25',
-    dimOffset: 0.65,
-    label: `${width.toFixed(1)} m`,
+    ...base, id: nextId('d'), type: 'dimension', layerId: 'dimensions', color: '#f8fafc',
+    thickness: 0, x: 0, y: depth, x2: width, y2: depth, dimStyleId: 'arch-ft', dimOffset: 2.2, label: "30'-0\"",
   })
   els.push({
-    ...base,
-    id: nextId('d'),
-    type: 'dimension',
-    layerId: 'dimensions',
-    color: '#f8fafc',
-    thickness: 0,
-    x: 0,
-    y: 0,
-    x2: 0,
-    y2: depth,
-    dimStyleId: 'iso25',
-    dimOffset: 0.65,
-    label: `${depth.toFixed(1)} m`,
+    ...base, id: nextId('d'), type: 'dimension', layerId: 'dimensions', color: '#f8fafc',
+    thickness: 0, x: 0, y: 0, x2: 0, y2: depth, dimStyleId: 'arch-ft', dimOffset: 2.2, label: "28'-0\"",
   })
 
   return els
@@ -671,12 +701,12 @@ export function createDocument(name: string, withStarterPlan = true): CadDocumen
     name,
     filePath: null,
     dirty: false,
-    units: 'm',
-    entities: withStarterPlan ? buildStarterFloorPlan(9, 6, 2) : [],
+    units: 'ft',
+    entities: withStarterPlan ? buildStarterFloorPlan(30, 28, 1) : [],
     layers: DEFAULT_LAYERS.map((l) => ({ ...l })),
     activeLayerId: '0',
     dimStyles: DEFAULT_DIM_STYLES.map((s) => ({ ...s })),
-    activeDimStyleId: 'iso25',
+    activeDimStyleId: 'arch-ft',
     visualStyle: '2D Wireframe',
     layout: 'Model',
     activeSheetId: 'A01',

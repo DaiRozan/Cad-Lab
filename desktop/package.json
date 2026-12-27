@@ -1,7 +1,7 @@
 {
   "name": "cad-lab-desktop",
-  "productName": "Cad-Lab Pro 2026",
-  "version": "2.0.0",
+  "productName": "Cad-Lab 2026",
+  "version": "3.0.0",
   "description": "Offline AutoCAD-style 2D/3D Desktop CAD Workstation by niss",
   "author": "niss",
   "license": "MIT",
@@ -17,7 +17,7 @@
   },
   "build": {
     "appId": "com.niss.cadlab.desktop",
-    "productName": "Cad-Lab Pro 2026",
+    "productName": "Cad-Lab 2026",
     "directories": {
       "output": "release"
     },

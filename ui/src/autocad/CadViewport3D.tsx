@@ -1,6 +1,6 @@
 import { Edges, Grid, OrbitControls } from '@react-three/drei'
-import { Canvas } from '@react-three/fiber'
-import { Component, useMemo, type ReactNode } from 'react'
+import { Canvas, useThree } from '@react-three/fiber'
+import { Component, useEffect, useMemo, type ReactNode } from 'react'
 import { Color } from 'three'
 import { getBlockDef } from './blocks'
 import { drawingBBox, resolveColor } from './geometry'
@@ -64,7 +64,9 @@ function ExtrudedDoc({ doc, selectedIds, onSelect }: Props) {
         .map((e) => {
           const isSel = selectedIds.has(e.id)
           const rawColor = isSel ? '#38bdf8' : resolveColor(e, doc.layers)
-          const h = Math.max(0.03, e.thickness || (e.layerId === 'walls' ? 2.85 : e.layerId === 'doors' ? 2.1 : 0.08))
+          const wallH = doc.units === 'ft' ? 6.5 : 2.85
+          const doorH = doc.units === 'ft' ? 5.2 : 2.1
+          const h = Math.max(0.08, e.thickness || (e.layerId === 'walls' ? wallH : e.layerId === 'doors' ? doorH : 0.12))
 
           if (e.type === 'rect') {
             const w = Math.max(0.04, Math.abs(e.w ?? 0.2))
@@ -170,9 +172,32 @@ function ExtrudedDoc({ doc, selectedIds, onSelect }: Props) {
   )
 }
 
+function CameraAutoFit({ span, bg }: { span: number; bg: string }) {
+  const { camera, scene, gl, invalidate, controls } = useThree()
+  useEffect(() => {
+    const dist = Math.max(span * 1.48, 22)
+    camera.position.set(dist * 0.72, dist * 0.66, dist * 0.88)
+    camera.near = 0.1
+    camera.far = Math.max(400, span * 14)
+    camera.updateProjectionMatrix()
+    if (controls && 'target' in controls) {
+      const target = (controls as { target: { set: (x: number, y: number, z: number) => void }; update?: () => void }).target
+      target.set(0, 0, 0)
+      ;(controls as { update?: () => void }).update?.()
+    } else {
+      camera.lookAt(0, 0, 0)
+    }
+    scene.background = new Color(bg)
+    gl.render(scene, camera)
+    invalidate()
+  }, [span, bg, camera, scene, gl, invalidate, controls])
+  return null
+}
+
 export default function CadViewport3D(props: Props) {
   const bbox = useMemo(() => drawingBBox(props.doc.entities), [props.doc.entities])
   const maxSpan = Math.max(12, bbox.maxX - bbox.minX, bbox.maxY - bbox.minY)
+  const initDist = Math.max(maxSpan * 1.48, 22)
   const bg = props.doc.visualStyle === 'Conceptual' ? '#101520' : props.doc.visualStyle === 'Realistic' ? '#161922' : '#0d1016'
 
   return (
@@ -180,30 +205,33 @@ export default function CadViewport3D(props: Props) {
       <SceneBoundary>
         <Canvas
           dpr={[1, 2]}
-          camera={{ position: [maxSpan * 0.72, maxSpan * 0.66, maxSpan * 0.85], fov: 38, near: 0.1, far: 250 }}
-          gl={{ antialias: true, powerPreference: 'high-performance' }}
-          onCreated={({ scene }) => {
+          camera={{ position: [initDist * 0.72, initDist * 0.66, initDist * 0.88], fov: 38, near: 0.1, far: Math.max(400, maxSpan * 14) }}
+          gl={{ antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: true }}
+          onCreated={({ scene, camera, gl }) => {
             scene.background = new Color(bg)
+            camera.lookAt(0, 0, 0)
+            gl.render(scene, camera)
           }}
         >
-          <fog attach="fog" args={[bg, maxSpan * 2.5, maxSpan * 6]} />
-          <ambientLight intensity={props.doc.visualStyle === 'Realistic' ? 0.75 : 0.9} />
-          <hemisphereLight args={['#e2e8f0', '#1e293b', 0.7]} />
-          <directionalLight position={[18, 28, 16]} intensity={props.doc.visualStyle === 'Realistic' ? 1.65 : 1.2} color="#f8fafc" />
-          <pointLight position={[-12, 10, -10]} intensity={0.6} color="#60a5fa" />
+          <CameraAutoFit span={maxSpan} bg={bg} />
+          <fog attach="fog" args={[bg, maxSpan * 3, maxSpan * 8]} />
+          <ambientLight intensity={props.doc.visualStyle === 'Realistic' ? 0.8 : 0.95} />
+          <hemisphereLight args={['#e2e8f0', '#1e293b', 0.75]} />
+          <directionalLight position={[maxSpan * 0.8, maxSpan * 1.2, maxSpan * 0.7]} intensity={props.doc.visualStyle === 'Realistic' ? 1.65 : 1.2} color="#f8fafc" />
+          <pointLight position={[-maxSpan * 0.5, maxSpan * 0.5, -maxSpan * 0.5]} intensity={0.65} color="#60a5fa" />
 
           <ExtrudedDoc {...props} />
 
           <Grid
             position={[0, -0.17, 0]}
-            args={[80, 80]}
+            args={[Math.max(80, maxSpan * 3), Math.max(80, maxSpan * 3)]}
             cellSize={1}
             cellThickness={0.5}
             cellColor="#1e2433"
             sectionSize={5}
             sectionThickness={0.9}
             sectionColor="#2d3748"
-            fadeDistance={48}
+            fadeDistance={Math.max(60, maxSpan * 3)}
             infiniteGrid
           />
           <OrbitControls makeDefault enableDamping dampingFactor={0.08} maxPolarAngle={Math.PI / 2 - 0.03} />

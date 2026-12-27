@@ -23,8 +23,13 @@ export type CadTool =
   | 'scale'
   | 'offset'
   | 'trim'
+  | 'extend'
   | 'fillet'
+  | 'chamfer'
   | 'array'
+  | 'leader'
+  | 'table'
+  | 'id_point'
   | 'measure_dist'
   | 'measure_area'
   | 'block_place'
@@ -46,6 +51,8 @@ export type EntityType =
   | 'point'
   | 'text'
   | 'dimension'
+  | 'leader'
+  | 'table'
   | 'block'
 
 export type Linetype = 'ByLayer' | 'Continuous' | 'Dashed' | 'Center' | 'Hidden'
@@ -221,9 +228,9 @@ export const DEFAULT_LAYERS: CadLayer[] = [
 ]
 
 export const DEFAULT_DIM_STYLES: DimensionStyle[] = [
-  { id: 'iso25', name: 'ISO-25', textHeight: 0.24, arrowSize: 0.16, precision: 1, color: '#f8fafc', unitSuffix: ' m', extOffset: 0.1 },
-  { id: 'standard', name: 'Standard', textHeight: 0.28, arrowSize: 0.2, precision: 2, color: '#93c5fd', unitSuffix: ' m', extOffset: 0.12 },
-  { id: 'annotative', name: 'Annotative', textHeight: 0.34, arrowSize: 0.24, precision: 3, color: '#fde047', unitSuffix: ' m', extOffset: 0.15 },
+  { id: 'arch-ft', name: 'Arch Feet-In', textHeight: 0.72, arrowSize: 0.45, precision: 0, color: '#f8fafc', unitSuffix: '', extOffset: 0.35 },
+  { id: 'iso25', name: 'ISO-25', textHeight: 0.65, arrowSize: 0.4, precision: 1, color: '#93c5fd', unitSuffix: ' ft', extOffset: 0.3 },
+  { id: 'standard', name: 'Standard', textHeight: 0.75, arrowSize: 0.45, precision: 2, color: '#fde047', unitSuffix: ' m', extOffset: 0.35 },
 ]
 
 export const VISUAL_STYLES: VisualStyle[] = [
