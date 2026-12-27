@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import FloorPlan3D from './FloorPlan3D'
 import {
   applyGlobalChat,
@@ -21,6 +21,19 @@ interface Props {
 }
 
 const MINI_QUICK_ACTIONS = ['wider 500mm', 'narrow 500mm', 'move right 400mm', 'move up 400mm', 'delete']
+const DEFAULT_CHAT_WIDTH = 348
+const MIN_CHAT_WIDTH = 240
+const MAX_CHAT_ABS = 680
+const CHAT_WIDTH_KEY = 'cadlab_chat_width'
+
+function loadChatWidth(): number {
+  try {
+    const n = Number(window.localStorage.getItem(CHAT_WIDTH_KEY))
+    return Number.isFinite(n) && n >= MIN_CHAT_WIDTH && n <= MAX_CHAT_ABS ? n : DEFAULT_CHAT_WIDTH
+  } catch {
+    return DEFAULT_CHAT_WIDTH
+  }
+}
 
 // Render simple **bold** spans safely without dangerouslySetInnerHTML
 function RichText({ text }: { text: string }) {
@@ -61,6 +74,76 @@ export default function StitchStudio({ initialPrompt, onBackHome }: Props) {
     ]
   })
   const canvasRef = useRef<HTMLDivElement | null>(null)
+  const splitRef = useRef<HTMLDivElement | null>(null)
+  const dragStartRef = useRef<{ x: number; width: number } | null>(null)
+  const [chatWidth, setChatWidth] = useState<number>(loadChatWidth)
+  const [draggingSplit, setDraggingSplit] = useState(false)
+  const [isDesktop, setIsDesktop] = useState(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(min-width: 1024px)').matches : true,
+  )
+
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 1024px)')
+    const onChange = () => setIsDesktop(mq.matches)
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [])
+
+  const getMaxChatWidth = () => {
+    const containerW = splitRef.current?.getBoundingClientRect().width ?? window.innerWidth
+    return Math.max(MIN_CHAT_WIDTH + 60, Math.min(MAX_CHAT_ABS, Math.floor(containerW * 0.58)))
+  }
+
+  const clampChatWidth = (w: number) => Math.round(Math.max(MIN_CHAT_WIDTH, Math.min(getMaxChatWidth(), w)))
+
+  const persistChatWidth = (w: number) => {
+    try {
+      window.localStorage.setItem(CHAT_WIDTH_KEY, String(w))
+    } catch {
+      // session width still applies
+    }
+  }
+
+  const onSplitPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isDesktop) return
+    e.preventDefault()
+    e.currentTarget.setPointerCapture(e.pointerId)
+    dragStartRef.current = { x: e.clientX, width: chatWidth }
+    setDraggingSplit(true)
+  }
+
+  const onSplitPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const start = dragStartRef.current
+    if (!start) return
+    const next = clampChatWidth(start.width + (start.x - e.clientX))
+    setChatWidth(next)
+  }
+
+  const onSplitPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const start = dragStartRef.current
+    if (!start) return
+    dragStartRef.current = null
+    setDraggingSplit(false)
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId)
+    } catch {}
+    const finalWidth = clampChatWidth(start.width + (start.x - e.clientX))
+    setChatWidth(finalWidth)
+    persistChatWidth(finalWidth)
+  }
+
+  const onSplitKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    let next: number | null = null
+    if (e.key === 'ArrowLeft') next = clampChatWidth(chatWidth + 16)
+    else if (e.key === 'ArrowRight') next = clampChatWidth(chatWidth - 16)
+    else if (e.key === 'Home') next = MIN_CHAT_WIDTH
+    else if (e.key === 'End') next = getMaxChatWidth()
+    if (next !== null) {
+      e.preventDefault()
+      setChatWidth(next)
+      persistChatWidth(next)
+    }
+  }
 
   const selectedEl = useMemo(
     () => model.elements.find((e) => e.id === selectedId) ?? null,
@@ -147,9 +230,12 @@ export default function StitchStudio({ initialPrompt, onBackHome }: Props) {
   }
 
   return (
-    <div className="grid h-full min-h-0 grid-cols-1 bg-[#111216] text-[#f1f3f4] lg:grid-cols-[minmax(0,1fr)_348px]">
+    <div
+      ref={splitRef}
+      className={`flex h-full min-h-0 flex-col bg-[#111216] text-[#f1f3f4] lg:flex-row ${draggingSplit ? 'cursor-col-resize select-none' : ''}`}
+    >
       {/* Left / Main Interactive Canvas (2D SVG or Live 3D Dollhouse) */}
-      <div className="relative flex min-h-0 min-w-0 flex-col border-r border-white/[0.07]">
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
         {/* Minimal Toolbar */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] bg-[#141519] px-4 py-2 text-xs">
           <div className="flex min-w-0 items-center gap-3">
@@ -345,7 +431,7 @@ export default function StitchStudio({ initialPrompt, onBackHome }: Props) {
                   value={inlineInput}
                   onChange={(e) => setInlineInput(e.target.value)}
                   placeholder="wider 600mm, rename to Study…"
-                  className="min-w-0 flex-1 rounded-xl border border-white/10 bg-[#111216] px-2.5 py-1.5 text-xs text-white outline-none focus:border-[#8ab4f8]"
+                  className="min-w-0 flex-1 rounded-xl border border-white/10 bg-[#111216] px-2.5 py-1.5 text-xs text-white outline-none focus:border-[#8ab4f8] focus-visible:outline-none"
                 />
                 <button
                   type="submit"
@@ -371,8 +457,52 @@ export default function StitchStudio({ initialPrompt, onBackHome }: Props) {
         </div>
       </div>
 
+      {/* Draggable Split-Pane Resize Handle */}
+      {isDesktop && (
+        <div
+          role="separator"
+          tabIndex={0}
+          aria-orientation="vertical"
+          aria-label="Resize Architect Agent panel"
+          aria-valuemin={MIN_CHAT_WIDTH}
+          aria-valuemax={MAX_CHAT_ABS}
+          aria-valuenow={chatWidth}
+          title="Drag to resize · Double-click to reset"
+          onPointerDown={onSplitPointerDown}
+          onPointerMove={onSplitPointerMove}
+          onPointerUp={onSplitPointerUp}
+          onPointerCancel={onSplitPointerUp}
+          onDoubleClick={() => {
+            setChatWidth(DEFAULT_CHAT_WIDTH)
+            persistChatWidth(DEFAULT_CHAT_WIDTH)
+          }}
+          onKeyDown={onSplitKeyDown}
+          className="group relative z-20 flex w-2.5 -mx-[5px] shrink-0 cursor-col-resize items-center justify-center focus-visible:outline-none"
+        >
+          <span
+            className={`h-full transition-colors ${
+              draggingSplit
+                ? 'w-[2px] bg-[#8ab4f8]'
+                : 'w-px bg-white/[0.08] group-hover:w-[2px] group-hover:bg-[#8ab4f8]/70 group-focus-visible:w-[2px] group-focus-visible:bg-[#8ab4f8]'
+            }`}
+          />
+          <span
+            aria-hidden="true"
+            className={`pointer-events-none absolute h-9 w-[4px] rounded-full transition-opacity ${
+              draggingSplit
+                ? 'bg-[#8ab4f8] opacity-100'
+                : 'bg-white/35 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100'
+            }`}
+          />
+        </div>
+      )}
+
       {/* Right-Side AI Architect Chat */}
-      <aside aria-label="AI CAD Chat" className="flex min-h-0 flex-col bg-[#141519]">
+      <aside
+        aria-label="AI CAD Chat"
+        style={isDesktop ? { width: `${chatWidth}px` } : undefined}
+        className="flex min-h-[220px] shrink-0 flex-col border-t border-white/[0.08] bg-[#141519] lg:min-h-0 lg:border-t-0"
+      >
         <div className="flex items-center justify-between border-b border-white/[0.07] px-4 py-3">
           <div>
             <h3 className="text-sm font-semibold text-[#f1f3f4]">Architect Agent</h3>
@@ -417,7 +547,7 @@ export default function StitchStudio({ initialPrompt, onBackHome }: Props) {
               value={chatInput}
               onChange={(e) => setChatInput(e.target.value)}
               placeholder="e.g. 3BHK 16×12m, add balcony, undo"
-              className="min-w-0 flex-1 rounded-full border border-white/10 bg-[#111216] px-3.5 py-2 text-xs text-white outline-none focus:border-[#8ab4f8]"
+              className="min-w-0 flex-1 rounded-full border border-white/10 bg-[#111216] px-3.5 py-2 text-xs text-white outline-none focus:border-[#8ab4f8] focus-visible:outline-none"
             />
             <button
               type="submit"
