@@ -1,0 +1,72 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "services": {
+    "app": {
+      "root": ".",
+      "framework": "fastapi",
+      "entrypoint": "api.main:app"
+    },
+    "ui": {
+      "root": "ui",
+      "framework": "vite",
+      "buildCommand": "node scripts/build_static_data.mjs && npm run build",
+      "outputDirectory": "dist",
+      "bindings": [
+        {
+          "type": "service",
+          "service": "app",
+          "format": "url",
+          "env": "API_SERVICE_URL"
+        }
+      ],
+      "rewrites": [
+        {
+          "source": "/((?!static/|assets/|api/).*)",
+          "destination": "/index.html"
+        }
+      ]
+    }
+  },
+  "headers": [
+    {
+      "source": "/assets/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    },
+    {
+      "source": "/static/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=600"
+        }
+      ]
+    }
+  ],
+  "rewrites": [
+    { "source": "/perf/(.*)", "destination": { "service": "app" } },
+    { "source": "/collab/(.*)", "destination": { "service": "app" } },
+    { "source": "/interop/(.*)", "destination": { "service": "app" } },
+    { "source": "/verify/(.*)", "destination": { "service": "app" } },
+    { "source": "/studio/(.*)", "destination": { "service": "app" } },
+    { "source": "/imports(.*)", "destination": { "service": "app" } },
+    { "source": "/designs(.*)", "destination": { "service": "app" } },
+    { "source": "/reviews(.*)", "destination": { "service": "app" } },
+    { "source": "/review(.*)", "destination": { "service": "app" } },
+    { "source": "/results(.*)", "destination": { "service": "app" } },
+    { "source": "/twins(.*)", "destination": { "service": "app" } },
+    { "source": "/runs(.*)", "destination": { "service": "app" } },
+    { "source": "/voice(.*)", "destination": { "service": "app" } },
+    { "source": "/proof(.*)", "destination": { "service": "app" } },
+    { "source": "/llm/(.*)", "destination": { "service": "app" } },
+    { "source": "/ws/(.*)", "destination": { "service": "app" } },
+    { "source": "/status", "destination": { "service": "app" } },
+    { "source": "/tasks", "destination": { "service": "app" } },
+    { "source": "/warmup", "destination": { "service": "app" } },
+    { "source": "/(.*)", "destination": { "service": "ui" } }
+  ]
+}

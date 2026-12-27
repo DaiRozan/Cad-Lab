@@ -1,0 +1,9 @@
+# Lightweight FastAPI cloud requirements for Render / Vercel (excludes heavy local cadquery-ocp/GPU deps)
+fastapi>=0.115
+uvicorn[standard]>=0.30
+pydantic>=2
+python-dotenv>=1.0
+python-multipart>=0.0.9
+httpx>=0.27
+psutil>=6.0
+websockets>=13.0
