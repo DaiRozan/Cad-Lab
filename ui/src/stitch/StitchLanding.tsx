@@ -62,8 +62,11 @@ export default function StitchLanding({ user, onOpenAuth, onSignOut, onSubmitPro
           </button>
           {user ? (
             <div className="flex items-center gap-1.5">
-              <span className="rounded-full border border-white/10 bg-white/[0.05] px-3 py-1 text-xs text-[#e8eaed] backdrop-blur-md">
-                {user.name}
+              <span className="flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.05] px-3 py-1 text-xs text-[#e8eaed] backdrop-blur-md">
+                {user.picture && (
+                  <img src={user.picture} alt="" className="size-4 rounded-full object-cover" referrerPolicy="no-referrer" />
+                )}
+                <span>{user.name}</span>
               </span>
               <button
                 type="button"

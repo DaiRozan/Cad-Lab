@@ -180,10 +180,14 @@ export default function App() {
   const [present, setPresent] = useState(() => load('caliper.present', 'off', ['on', 'off'] as const) === 'on')
   // Stitch dark-only mode
   const [theme, setTheme] = useState<Theme>('dark')
-  // Stitch landing gate + local workspace auth
+  // Stitch landing gate + workspace auth (email/password or real Google OAuth)
   const [showLanding, setShowLanding] = useState(true)
   const [studioPrompt, setStudioPrompt] = useState<string | undefined>(undefined)
   const [authModal, setAuthModal] = useState<'signin' | 'signup' | null>(null)
+  const [authNotice, setAuthNotice] = useState<string | null>(null)
+  const [authError, setAuthError] = useState<string | null>(null)
+  const [googleConfigured, setGoogleConfigured] = useState(false)
+  const [pendingAction, setPendingAction] = useState<{ type: 'studio' } | { type: 'prompt'; prompt: string } | null>(null)
   const [user, setUser] = useState<LocalUser | null>(() => {
     try {
       const raw = window.localStorage.getItem('cadlab_user')
@@ -678,33 +682,142 @@ export default function App() {
   // narrow screens show one part of the right stack at a time, as a drawer over the viewport
   const part = (p: MobileTab) => (narrow && mobileTab !== p ? 'hidden' : '')
 
+  const runPendingAction = (action: { type: 'studio' } | { type: 'prompt'; prompt: string }) => {
+    if (action.type === 'studio') {
+      setStudioPrompt(undefined)
+      setView('studio')
+      setShowLanding(false)
+      return
+    }
+    const parsed = parseDesignPrompt(action.prompt)
+    if (parsed.isMechanical) {
+      setView('design')
+    } else {
+      setStudioPrompt(action.prompt)
+      setView('studio')
+    }
+    setShowLanding(false)
+  }
+
+  // Hydrate Google OAuth session & handle ?auth=success / ?auth_error=... callback return
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    const authResult = params.get('auth')
+    const authErr = params.get('auth_error')
+    if (authResult || authErr) {
+      params.delete('auth')
+      params.delete('auth_error')
+      const qs = params.toString()
+      window.history.replaceState(null, '', window.location.pathname + (qs ? `?${qs}` : '') + window.location.hash)
+    }
+
+    const errorCopy: Record<string, string> = {
+      google_not_configured: 'Google login is wired — add GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET in Vercel to activate it.',
+      google_denied: 'Google sign-in was cancelled.',
+      invalid_state: 'Sign-in session expired. Please try again.',
+      token_exchange_failed: 'Could not complete Google token exchange. Check your Client Secret & Callback URL.',
+      missing_id_token: 'Google did not return an ID token.',
+      invalid_id_token: 'Google ID token could not be verified.',
+      invalid_claims: 'Google account verification failed.',
+      oauth_error: 'Google sign-in failed unexpectedly. Please try again.',
+    }
+
+    if (authErr) {
+      setAuthError(errorCopy[authErr] ?? 'Google sign-in could not be completed.')
+      setAuthModal('signin')
+    }
+
+    fetch('/api/auth/me', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { configured?: boolean; authenticated?: boolean; user?: LocalUser | null } | null) => {
+        if (!data) return
+        setGoogleConfigured(Boolean(data.configured))
+        if (data.authenticated && data.user) {
+          setUser(data.user)
+          try {
+            window.localStorage.setItem('cadlab_user', JSON.stringify(data.user))
+          } catch {}
+          if (authResult === 'success') {
+            try {
+              const saved = window.sessionStorage.getItem('cadlab_pending_action')
+              if (saved) {
+                window.sessionStorage.removeItem('cadlab_pending_action')
+                const parsed = JSON.parse(saved) as { type: 'studio' } | { type: 'prompt'; prompt: string }
+                runPendingAction(parsed)
+              }
+            } catch {}
+          }
+        }
+      })
+      .catch(() => {
+        // running local Vite without Vercel Functions
+      })
+  }, [])
+
   if (showLanding) {
+    const gateAction = (action: { type: 'studio' } | { type: 'prompt'; prompt: string }, notice: string) => {
+      if (!user) {
+        setPendingAction(action)
+        try {
+          window.sessionStorage.setItem('cadlab_pending_action', JSON.stringify(action))
+        } catch {}
+        setAuthNotice(notice)
+        setAuthError(null)
+        setAuthModal('signup')
+        return
+      }
+      runPendingAction(action)
+    }
+
     return (
       <>
         <StitchLanding
           user={user}
-          onOpenAuth={(m) => setAuthModal(m)}
+          onOpenAuth={(m) => {
+            setPendingAction(null)
+            setAuthNotice(null)
+            setAuthError(null)
+            setAuthModal(m)
+          }}
           onSignOut={() => {
             setUser(null)
             try { window.localStorage.removeItem('cadlab_user') } catch {}
+            void fetch('/api/auth/logout', { method: 'POST' }).catch(() => {})
           }}
-          onEnterStudio={() => {
-            setStudioPrompt(undefined)
-            setView('studio')
-            setShowLanding(false)
-          }}
-          onSubmitPrompt={(p) => {
-            const parsed = parseDesignPrompt(p)
-            if (parsed.isMechanical) {
-              setView('design')
-            } else {
-              setStudioPrompt(p)
-              setView('studio')
-            }
-            setShowLanding(false)
-          }}
+          onEnterStudio={() => gateAction({ type: 'studio' }, 'Sign in or sign up to open Cad-Lab Studio.')}
+          onSubmitPrompt={(p) =>
+            gateAction({ type: 'prompt', prompt: p }, 'Sign in or sign up to generate your CAD design.')
+          }
         />
-        {authModal && <AuthModal mode={authModal} onClose={() => setAuthModal(null)} onAuth={setUser} />}
+        {authModal && (
+          <AuthModal
+            mode={authModal}
+            googleConfigured={googleConfigured}
+            notice={authNotice}
+            initialError={authError}
+            onClose={() => {
+              setAuthModal(null)
+              setAuthNotice(null)
+              setAuthError(null)
+            }}
+            onGoogleStart={() => {
+              if (pendingAction) {
+                try {
+                  window.sessionStorage.setItem('cadlab_pending_action', JSON.stringify(pendingAction))
+                } catch {}
+              }
+            }}
+            onAuth={(u) => {
+              setUser(u)
+              if (pendingAction) {
+                const act = pendingAction
+                setPendingAction(null)
+                try { window.sessionStorage.removeItem('cadlab_pending_action') } catch {}
+                runPendingAction(act)
+              }
+            }}
+          />
+        )}
       </>
     )
   }
