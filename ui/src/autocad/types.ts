@@ -9,11 +9,15 @@ export type CadTool =
   | 'polygon'
   | 'spline'
   | 'hatch'
+  | 'gradient'
+  | 'region'
+  | 'wipeout'
   | 'point'
   | 'text'
   | 'dimension'
   | 'move'
   | 'copy'
+  | 'stretch'
   | 'rotate'
   | 'mirror'
   | 'scale'
@@ -36,6 +40,9 @@ export type EntityType =
   | 'polygon'
   | 'spline'
   | 'hatch'
+  | 'gradient'
+  | 'region'
+  | 'wipeout'
   | 'point'
   | 'text'
   | 'dimension'
@@ -125,6 +132,7 @@ export interface CadEntity {
   rotation?: number // radians
   scale?: number
   hatchPattern?: 'solid' | 'ansi31' | 'grid' | 'dots'
+  cornerRadius?: number
   label?: string
 }
 
@@ -204,19 +212,17 @@ export const PROJECT_SHEETS: SheetInfo[] = [
 ]
 
 export const DEFAULT_LAYERS: CadLayer[] = [
-  { id: '0', name: '0', color: '#f1f5f9', visible: true, frozen: false, locked: false, linetype: 'Continuous', lineweight: 0.25 },
-  { id: 'walls', name: 'Walls', color: '#e2e8f0', visible: true, frozen: false, locked: false, linetype: 'Continuous', lineweight: 0.5 },
-  { id: 'doors', name: 'Doors', color: '#4ade80', visible: true, frozen: false, locked: false, linetype: 'Continuous', lineweight: 0.25 },
-  { id: 'windows', name: 'Windows', color: '#38bdf8', visible: true, frozen: false, locked: false, linetype: 'Continuous', lineweight: 0.25 },
+  { id: '0', name: '0', color: '#f8fafc', visible: true, frozen: false, locked: false, linetype: 'Continuous', lineweight: 0.25 },
+  { id: 'walls', name: 'Walls', color: '#cbd5e1', visible: true, frozen: false, locked: false, linetype: 'Continuous', lineweight: 0.5 },
+  { id: 'doors', name: 'Doors', color: '#38bdf8', visible: true, frozen: false, locked: false, linetype: 'Continuous', lineweight: 0.25 },
   { id: 'furniture', name: 'Furniture', color: '#60a5fa', visible: true, frozen: false, locked: false, linetype: 'Continuous', lineweight: 0.18 },
-  { id: 'dimensions', name: 'Dimensions', color: '#f8fafc', visible: true, frozen: false, locked: false, linetype: 'Continuous', lineweight: 0.15 },
-  { id: 'text', name: 'Text', color: '#e879f9', visible: true, frozen: false, locked: false, linetype: 'Continuous', lineweight: 0.18 },
-  { id: 'hatch', name: 'Hatch', color: '#94a3b8', visible: true, frozen: false, locked: false, linetype: 'Continuous', lineweight: 0.13 },
+  { id: 'dimensions', name: 'Dimensions', color: '#4ade80', visible: true, frozen: false, locked: false, linetype: 'Continuous', lineweight: 0.15 },
+  { id: 'windows', name: 'Windows', color: '#22d3ee', visible: true, frozen: false, locked: false, linetype: 'Continuous', lineweight: 0.25 },
 ]
 
 export const DEFAULT_DIM_STYLES: DimensionStyle[] = [
-  { id: 'standard', name: 'Standard', textHeight: 0.28, arrowSize: 0.2, precision: 2, color: '#f8fafc', unitSuffix: ' m', extOffset: 0.12 },
-  { id: 'iso25', name: 'ISO-25', textHeight: 0.24, arrowSize: 0.16, precision: 2, color: '#93c5fd', unitSuffix: ' m', extOffset: 0.1 },
+  { id: 'iso25', name: 'ISO-25', textHeight: 0.24, arrowSize: 0.16, precision: 1, color: '#f8fafc', unitSuffix: ' m', extOffset: 0.1 },
+  { id: 'standard', name: 'Standard', textHeight: 0.28, arrowSize: 0.2, precision: 2, color: '#93c5fd', unitSuffix: ' m', extOffset: 0.12 },
   { id: 'annotative', name: 'Annotative', textHeight: 0.34, arrowSize: 0.24, precision: 3, color: '#fde047', unitSuffix: ' m', extOffset: 0.15 },
 ]
 

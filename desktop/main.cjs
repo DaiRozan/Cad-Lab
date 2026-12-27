@@ -20,7 +20,8 @@ function createWindow() {
     minWidth: 1024,
     minHeight: 680,
     backgroundColor: '#0e1117',
-    title: 'Cad-Lab Desktop 2026',
+    title: 'Cad-Lab Pro 2026',
+    frame: false,
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -115,6 +116,19 @@ ipcMain.handle('cad:native-info', async () => {
     rustParser: Boolean(findNativeBinary('native/cad_fast_rs/target/release/cad_fast_rs.exe')),
     cppSidecar: Boolean(findNativeBinary('native/cad_sidecar_cpp/cad_sidecar.exe')),
   }
+})
+
+ipcMain.handle('win:minimize', () => {
+  mainWin?.minimize()
+})
+ipcMain.handle('win:maximize', () => {
+  if (!mainWin) return false
+  if (mainWin.isMaximized()) mainWin.unmaximize()
+  else mainWin.maximize()
+  return mainWin.isMaximized()
+})
+ipcMain.handle('win:close', () => {
+  mainWin?.close()
 })
 
 app.whenReady().then(createWindow)

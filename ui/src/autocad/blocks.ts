@@ -187,7 +187,41 @@ export const BLOCK_LIBRARY: BlockDef[] = [
       { kind: 'line', x1: -0.925, y1: -1.5, x2: 0.925, y2: -1.5 },
     ],
   },
+  {
+    name: 'Tree',
+    category: 'Site',
+    defaultLayer: 'dimensions',
+    defaultColor: '#4ade80',
+    w: 1.2,
+    h: 1.2,
+    shapes: [
+      { kind: 'circle', cx: 0, cy: 0, r: 0.55, fill: 'rgba(74,222,128,0.08)' },
+      { kind: 'circle', cx: 0, cy: 0, r: 0.14 },
+      { kind: 'line', x1: -0.45, y1: 0, x2: 0.45, y2: 0 },
+      { kind: 'line', x1: 0, y1: -0.45, x2: 0, y2: 0.45 },
+      { kind: 'line', x1: -0.32, y1: -0.32, x2: 0.32, y2: 0.32 },
+      { kind: 'line', x1: -0.32, y1: 0.32, x2: 0.32, y2: -0.32 },
+    ],
+  },
+  {
+    name: 'Light',
+    category: 'Electrical',
+    defaultLayer: 'windows',
+    defaultColor: '#fde047',
+    w: 0.55,
+    h: 0.55,
+    shapes: [
+      { kind: 'circle', cx: 0, cy: 0.06, r: 0.2 },
+      { kind: 'line', x1: -0.09, y1: -0.22, x2: 0.09, y2: -0.22 },
+      { kind: 'line', x1: -0.07, y1: -0.14, x2: 0.07, y2: -0.14 },
+      { kind: 'line', x1: 0, y1: 0.29, x2: 0, y2: 0.38 },
+      { kind: 'line', x1: -0.24, y1: 0.22, x2: -0.32, y2: 0.28 },
+      { kind: 'line', x1: 0.24, y1: 0.22, x2: 0.32, y2: 0.28 },
+    ],
+  },
 ]
+
+export const PRIMARY_BLOCK_NAMES = ['Door', 'Window', 'Chair', 'Table', 'Bed', 'Sofa', 'Tree', 'Car', 'Light']
 
 export function getBlockDef(name?: string): BlockDef | undefined {
   if (!name) return undefined
