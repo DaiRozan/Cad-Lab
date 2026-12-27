@@ -11,7 +11,7 @@ Blank-canvas 2D/3D drafting with AutoCAD-style workflow, Dynamic Input HUD, live
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64%20%7C%20Web-1f2937)](#install)
 [![License](https://img.shields.io/badge/license-MIT-4ade80)](LICENSE)
 
-[Live Web App](https://cad-lab-gamma.vercel.app) · [Install](#install) · [Screenshots](#screenshots) · [Features](#features) · [Commands & Shortcuts](#commands--shortcuts) · [Honest Limits](#honest-limits)
+[Live Web App](https://cad-lab-gamma.vercel.app) · [Download Windows `.exe` (89.9 MB)](https://github.com/Niss54/Cad-Lab/releases/download/v6.0.0/Cad-Lab.2026.Setup.6.0.0.exe) · [Install](#install) · [Screenshots](#screenshots) · [Features](#features) · [Commands & Shortcuts](#commands--shortcuts) · [Honest Limits](#honest-limits)
 
 </div>
 

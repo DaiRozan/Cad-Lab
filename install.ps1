@@ -10,8 +10,9 @@
 $ErrorActionPreference = 'Stop'
 $Repo = 'Niss54/Cad-Lab'
 $Version = '6.0.0'
-$AssetName = "Cad-Lab 2026 Setup $Version.exe"
-$ReleaseUrl = "https://github.com/$Repo/releases/download/v$Version/$([uri]::EscapeDataString($AssetName))"
+$AssetName = "Cad-Lab.2026.Setup.$Version.exe"
+$LocalBuiltName = "Cad-Lab 2026 Setup $Version.exe"
+$ReleaseUrl = "https://github.com/$Repo/releases/download/v$Version/$AssetName"
 $TempExe = Join-Path $env:TEMP "Cad-Lab-2026-Setup-$Version.exe"
 
 Write-Host ""
@@ -59,7 +60,7 @@ Write-Host "Installing Electron desktop dependencies & building Windows app..." 
 Push-Location (Join-Path $InstallDir 'desktop')
 npm install --no-audit --no-fund
 npm run dist:win
-$ExePath = Join-Path $InstallDir "desktop\release\$AssetName"
+$ExePath = Join-Path $InstallDir "desktop\release\$LocalBuiltName"
 Pop-Location
 
 if (Test-Path $ExePath) {
