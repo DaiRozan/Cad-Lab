@@ -49,31 +49,31 @@ export default function AuthModal({ mode, onClose, onAuth }: Props) {
       className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4 backdrop-blur-sm"
       onClick={(e) => e.target === e.currentTarget && onClose()}
     >
-      <div className="w-full max-w-md rounded-3xl border border-[#404040] bg-[#202124] p-6 text-[#f1f3f4] shadow-2xl">
+      <div className="w-full max-w-md rounded-3xl border border-white/10 bg-[#18191e]/95 p-6 text-[#f1f3f4] shadow-2xl backdrop-blur-xl">
         <div className="mb-5 flex items-center justify-between">
           <div>
-            <h2 className="text-lg font-semibold">{tab === 'signin' ? 'Sign in to Cad-Lab' : 'Create your Cad-Lab account'}</h2>
-            <p className="text-xs text-[#9ca3af]">Local workspace session (no external data leaves your browser).</p>
+            <h2 className="text-lg font-semibold">{tab === 'signin' ? 'Sign in to Cad-Lab' : 'Create your account'}</h2>
+            <p className="text-xs text-[#9aa0a6]">Local workspace session — stays in your browser.</p>
           </div>
-          <button type="button" onClick={onClose} className="rounded-lg px-2 py-1 text-sm text-[#9ca3af] hover:bg-[#1e1e2b] hover:text-white">
+          <button type="button" onClick={onClose} className="rounded-full px-2 py-1 text-sm text-[#9aa0a6] hover:bg-white/[0.06] hover:text-white">
             ✕
           </button>
         </div>
 
-        <div className="mb-4 grid grid-cols-2 rounded-lg border border-[#252534] bg-[#0c0c12] p-1 text-xs font-medium">
+        <div className="mb-4 grid grid-cols-2 rounded-full border border-white/[0.08] bg-[#111216] p-1 text-xs font-medium">
           <button
             type="button"
             onClick={() => { setTab('signin'); setErr(null) }}
-            className={`rounded-md py-1.5 transition ${tab === 'signin' ? 'bg-[#222233] text-white' : 'text-[#9ca3af]'}`}
+            className={`rounded-full py-1.5 transition ${tab === 'signin' ? 'bg-white/[0.1] text-white' : 'text-[#9aa0a6]'}`}
           >
-            Sign In
+            Sign in
           </button>
           <button
             type="button"
             onClick={() => { setTab('signup'); setErr(null) }}
-            className={`rounded-md py-1.5 transition ${tab === 'signup' ? 'bg-[#222233] text-white' : 'text-[#9ca3af]'}`}
+            className={`rounded-full py-1.5 transition ${tab === 'signup' ? 'bg-white/[0.1] text-white' : 'text-[#9aa0a6]'}`}
           >
-            Sign Up
+            Sign up
           </button>
         </div>
 
@@ -86,7 +86,7 @@ export default function AuthModal({ mode, onClose, onAuth }: Props) {
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="e.g. niss"
-                className="rounded-lg border border-[#2c2c3d] bg-[#0c0c12] px-3 py-2 text-sm text-white outline-none focus:border-[#4f7cff]"
+                className="rounded-xl border border-white/10 bg-[#111216] px-3 py-2 text-sm text-white outline-none focus:border-[#8ab4f8]"
               />
             </label>
           )}
@@ -97,7 +97,7 @@ export default function AuthModal({ mode, onClose, onAuth }: Props) {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="you@studio.com"
-              className="rounded-lg border border-[#2c2c3d] bg-[#0c0c12] px-3 py-2 text-sm text-white outline-none focus:border-[#4f7cff]"
+              className="rounded-xl border border-white/10 bg-[#111216] px-3 py-2 text-sm text-white outline-none focus:border-[#8ab4f8]"
             />
           </label>
           <label className="flex flex-col gap-1 text-xs text-[#cbd5e1]">
@@ -107,15 +107,15 @@ export default function AuthModal({ mode, onClose, onAuth }: Props) {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••"
-              className="rounded-lg border border-[#2c2c3d] bg-[#0c0c12] px-3 py-2 text-sm text-white outline-none focus:border-[#4f7cff]"
+              className="rounded-xl border border-white/10 bg-[#111216] px-3 py-2 text-sm text-white outline-none focus:border-[#8ab4f8]"
             />
           </label>
-          {err && <p className="text-xs text-[#f87171]">{err}</p>}
+          {err && <p className="text-xs text-[#f28b82]">{err}</p>}
           <button
             type="submit"
-            className="mt-2 rounded-full bg-[#f1f3f4] py-2.5 text-sm font-semibold text-[#191a1f] transition hover:bg-white"
+            className="mt-2 rounded-full bg-[#f1f3f4] py-2.5 text-sm font-semibold text-[#111216] transition hover:bg-white"
           >
-            {tab === 'signin' ? 'Sign In' : 'Create Account'}
+            {tab === 'signin' ? 'Sign in' : 'Create account'}
           </button>
         </form>
       </div>

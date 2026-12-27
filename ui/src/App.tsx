@@ -1049,7 +1049,7 @@ export default function App() {
         </div>
       </aside>
 
-      {!narrow && view !== 'results' && (
+      {!narrow && (view === 'design' || view === 'review') && (
         <div className="col-start-1 row-start-3 min-h-0 min-w-0">
           <DesignGrid run={run} selected={reviewed ? null : selectedId} onSelect={selectDesigner} started={runId !== null} pngFor={pngFor} fixesFor={fixesFor} />
         </div>

@@ -1,25 +1,25 @@
 @import 'tailwindcss';
 
-/* Verified Google Stitch dark-only palette (from stitch.google.com shell CSS & visual audit) */
+/* Refined Stitch obsidian dark-only palette */
 :root,
 :root[data-theme='dark'],
 :root[data-theme='light'] {
-  --canvas: #191a1f;
-  --chrome: #16171b;
-  --panel: #1f2024;
-  --surface: #26272c;
+  --canvas: #111216;
+  --chrome: #141519;
+  --panel: #18191e;
+  --surface: #202127;
   --ink: #f1f3f4;
   --secondary: #9aa0a6;
   --muted: #70757a;
-  --divider: #35363a;
-  --field-border: #404040;
+  --divider: #262830;
+  --field-border: #33353f;
   --blue: #8ab4f8;
   --blue-text: #aecbfa;
-  --blue-soft: #1f2a3d;
+  --blue-soft: #1d2638;
   --success: #81c995;
   --warning: #fdd663;
   --error: #f28b82;
-  --popover-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+  --popover-shadow: 0 16px 40px rgba(0, 0, 0, 0.6);
   color-scheme: dark;
 }
 

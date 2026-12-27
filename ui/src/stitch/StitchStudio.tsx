@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from 'react'
+import FloorPlan3D from './FloorPlan3D'
 import {
   applyGlobalChat,
   applyInlineEdit,
@@ -21,10 +22,29 @@ interface Props {
 
 const MINI_QUICK_ACTIONS = ['wider 500mm', 'narrow 500mm', 'move right 400mm', 'move up 400mm', 'delete']
 
+// Render simple **bold** spans safely without dangerouslySetInnerHTML
+function RichText({ text }: { text: string }) {
+  const parts = text.split(/(\*\*[^*]+\*\*)/g)
+  return (
+    <>
+      {parts.map((part, i) =>
+        part.startsWith('**') && part.endsWith('**') ? (
+          <strong key={i} className="font-semibold text-[#f1f3f4]">
+            {part.slice(2, -2)}
+          </strong>
+        ) : (
+          <span key={i}>{part}</span>
+        ),
+      )}
+    </>
+  )
+}
+
 export default function StitchStudio({ initialPrompt, onBackHome }: Props) {
   const [model, setModel] = useState<FloorPlanModel>(() =>
     buildFloorPlan(initialPrompt || 'Design a 3BHK house 15m x 11m with modern kitchen'),
   )
+  const [canvasMode, setCanvasMode] = useState<'2d' | '3d'>('2d')
   const [history, setHistory] = useState<FloorPlanModel[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [inlinePos, setInlinePos] = useState<{ x: number; y: number } | null>(null)
@@ -35,7 +55,7 @@ export default function StitchStudio({ initialPrompt, onBackHome }: Props) {
     return [
       {
         role: 'assistant',
-        text: `Planned **${start.title}** (${(start.widthMm / 1000).toFixed(1)}m × ${(start.depthMm / 1000).toFixed(1)}m). Gross: ${start.grossAreaSqm} m², Carpet: ${start.carpetAreaSqm} m² (${start.carpetAreaSqft} ft²). Double-click ANY room, wall, door, window, column, or furniture on the canvas to open its inline mini chat agent.`,
+        text: `Planned **${start.title}** (${(start.widthMm / 1000).toFixed(1)}m × ${(start.depthMm / 1000).toFixed(1)}m). Gross: ${start.grossAreaSqm} m², Carpet: ${start.carpetAreaSqm} m² (${start.carpetAreaSqft} ft²). Switch to **3D** to orbit, or double-click any element to edit inline.`,
         steps: start.planSteps,
       },
     ]
@@ -47,7 +67,6 @@ export default function StitchStudio({ initialPrompt, onBackHome }: Props) {
     [model.elements, selectedId],
   )
 
-  // Compute SVG viewBox with comfortable margin
   const viewBox = useMemo(() => {
     let minX = 0, minY = 0, maxX = model.widthMm, maxY = model.depthMm
     for (const e of model.elements) {
@@ -76,7 +95,7 @@ export default function StitchStudio({ initialPrompt, onBackHome }: Props) {
     setHistory((h) => h.slice(0, -1))
     setModel(prev)
     setInlinePos(null)
-    setMessages((m) => [...m, { role: 'assistant', text: 'Reverted to previous checkpoint (verified undo).' }])
+    setMessages((m) => [...m, { role: 'assistant', text: 'Reverted to previous checkpoint.' }])
   }
 
   const handleChatSend = (e: React.FormEvent) => {
@@ -95,7 +114,7 @@ export default function StitchStudio({ initialPrompt, onBackHome }: Props) {
   const handleInlineSubmit = (instruction: string) => {
     if (!selectedEl || !instruction.trim()) return
     const { next, reply } = applyInlineEdit(model, selectedEl.id, instruction)
-    commitModel(next, `[Inline: ${selectedEl.label}] ${reply}`, `@${selectedEl.label}: ${instruction}`)
+    commitModel(next, `**${selectedEl.label}:** ${reply}`, `@${selectedEl.label}: ${instruction}`)
     setInlineInput('')
     if (/\b(delete|remove)\b/i.test(instruction)) {
       setInlinePos(null)
@@ -103,15 +122,19 @@ export default function StitchStudio({ initialPrompt, onBackHome }: Props) {
     }
   }
 
-  const openInlineAt = (el: PlanElement, ev: React.MouseEvent) => {
-    ev.stopPropagation()
+  const openInlineAtCoords = (el: PlanElement, clientX: number, clientY: number) => {
     setSelectedId(el.id)
     const rect = canvasRef.current?.getBoundingClientRect()
     if (!rect) return
-    const lx = Math.min(Math.max(16, ev.clientX - rect.left + 10), Math.max(16, rect.width - 330))
-    const ly = Math.min(Math.max(16, ev.clientY - rect.top + 10), Math.max(16, rect.height - 220))
+    const lx = Math.min(Math.max(16, clientX - rect.left + 10), Math.max(16, rect.width - 336))
+    const ly = Math.min(Math.max(16, clientY - rect.top + 10), Math.max(16, rect.height - 220))
     setInlinePos({ x: lx, y: ly })
     setInlineInput('')
+  }
+
+  const openInlineAt = (el: PlanElement, ev: React.MouseEvent) => {
+    ev.stopPropagation()
+    openInlineAtCoords(el, ev.clientX, ev.clientY)
   }
 
   const downloadDxf = () => {
@@ -124,139 +147,187 @@ export default function StitchStudio({ initialPrompt, onBackHome }: Props) {
   }
 
   return (
-    <div className="grid h-full min-h-0 grid-cols-1 bg-[#191a1f] text-[#f1f3f4] lg:grid-cols-[minmax(0,1fr)_360px]">
-      {/* Left / Main Interactive Floor Plan Canvas */}
-      <div className="relative flex min-h-0 min-w-0 flex-col border-r border-[#222230]">
-        {/* Toolbar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#222230] bg-[#0f0f16] px-4 py-2 text-xs">
-          <div className="flex items-center gap-3">
+    <div className="grid h-full min-h-0 grid-cols-1 bg-[#111216] text-[#f1f3f4] lg:grid-cols-[minmax(0,1fr)_348px]">
+      {/* Left / Main Interactive Canvas (2D SVG or Live 3D Dollhouse) */}
+      <div className="relative flex min-h-0 min-w-0 flex-col border-r border-white/[0.07]">
+        {/* Minimal Toolbar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] bg-[#141519] px-4 py-2 text-xs">
+          <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"
               onClick={onBackHome}
-              className="rounded-lg border border-[#2a2a3a] bg-[#161622] px-2.5 py-1 text-[#cbd5e1] hover:border-[#4f7cff] hover:text-white"
+              className="shrink-0 rounded-full border border-white/[0.09] bg-white/[0.03] px-3 py-1 text-[#d4d8df] transition hover:border-white/25 hover:text-white"
             >
               ← Prompt
             </button>
-            <div>
-              <span className="font-semibold text-white">{model.title}</span>
-              <span className="num ml-2 text-[#9ca3af]">
-                {(model.widthMm / 1000).toFixed(1)}m × {(model.depthMm / 1000).toFixed(1)}m · Gross {model.grossAreaSqm} m² · Carpet {model.carpetAreaSqm} m² ({model.carpetAreaSqft} ft²)
+            <div className="min-w-0 truncate">
+              <span className="font-semibold text-[#f1f3f4]">{model.title}</span>
+              <span className="num ml-2 text-[#9aa0a6]">
+                {(model.widthMm / 1000).toFixed(1)}×{(model.depthMm / 1000).toFixed(1)}m · {model.carpetAreaSqm} m²
               </span>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
-            <span className="hidden text-[#8eb0ff] sm:inline">Double-click any element for inline AI edit</span>
+            {/* Clean 2D / 3D Segmented Toggle */}
+            <div role="group" aria-label="Canvas mode" className="flex rounded-full border border-white/[0.09] bg-[#111216] p-0.5 text-[11px] font-medium">
+              <button
+                type="button"
+                aria-pressed={canvasMode === '2d'}
+                onClick={() => { setCanvasMode('2d'); setInlinePos(null) }}
+                className={`rounded-full px-3 py-1 transition ${canvasMode === '2d' ? 'bg-white/[0.12] text-white' : 'text-[#9aa0a6] hover:text-white'}`}
+              >
+                2D
+              </button>
+              <button
+                type="button"
+                aria-pressed={canvasMode === '3d'}
+                onClick={() => { setCanvasMode('3d'); setInlinePos(null) }}
+                className={`rounded-full px-3 py-1 transition ${canvasMode === '3d' ? 'bg-[#8ab4f8]/20 text-[#aecbfa]' : 'text-[#9aa0a6] hover:text-white'}`}
+              >
+                3D
+              </button>
+            </div>
             <button
               type="button"
               onClick={handleUndo}
               disabled={!history.length}
-              className="rounded-lg border border-[#2a2a3a] bg-[#161622] px-2.5 py-1 text-[#cbd5e1] disabled:opacity-40"
+              className="rounded-full border border-white/[0.09] bg-white/[0.03] px-3 py-1 text-[#d4d8df] transition hover:border-white/25 disabled:opacity-35"
             >
-              Undo ({history.length})
+              Undo
             </button>
             <button
               type="button"
               onClick={downloadDxf}
-              className="rounded-full bg-[#f1f3f4] px-3.5 py-1 font-semibold text-[#191a1f] hover:bg-white"
+              className="rounded-full bg-[#f1f3f4] px-3.5 py-1 font-semibold text-[#111216] transition hover:bg-white"
             >
-              Export DXF
+              DXF
             </button>
           </div>
         </div>
 
-        {/* SVG Canvas */}
+        {/* Canvas Container */}
         <div
           ref={canvasRef}
-          className="relative flex-1 overflow-hidden"
-          style={{
-            backgroundImage: 'radial-gradient(circle at 1px 1px, rgba(255,255,255,0.06) 1px, transparent 0)',
-            backgroundSize: '24px 24px',
+          className="relative flex-1 overflow-hidden bg-[#111216]"
+          style={
+            canvasMode === '2d'
+              ? {
+                  backgroundImage: 'radial-gradient(circle at 1px 1px, rgba(255,255,255,0.05) 1px, transparent 0)',
+                  backgroundSize: '26px 26px',
+                }
+              : undefined
+          }
+          onClick={() => {
+            if (canvasMode === '2d') {
+              setInlinePos(null)
+              setSelectedId(null)
+            }
           }}
-          onClick={() => { setInlinePos(null); setSelectedId(null) }}
         >
-          <svg
-            viewBox={`${viewBox.x} ${viewBox.y} ${viewBox.w} ${viewBox.h}`}
-            className="h-full w-full select-none"
-          >
-            {/* Flip Y so architectural +Y points UP */}
-            <g transform={`translate(0, ${model.depthMm}) scale(1, -1)`}>
-              {/* Rooms first, then furniture, walls, doors/windows, columns */}
-              {['room', 'furniture', 'wall', 'door', 'window', 'column'].map((kind) =>
-                model.elements
-                  .filter((e) => e.kind === kind)
-                  .map((el) => {
-                    const isSel = el.id === selectedId
-                    return (
-                      <g
-                        key={el.id}
-                        className="cursor-pointer"
-                        onClick={(ev) => { ev.stopPropagation(); setSelectedId(el.id) }}
-                        onDoubleClick={(ev) => openInlineAt(el, ev)}
-                      >
-                        <rect
-                          x={el.x}
-                          y={el.y}
-                          width={el.w}
-                          height={el.h}
-                          fill={el.fill}
-                          stroke={isSel ? '#38bdf8' : el.color}
-                          strokeWidth={isSel ? 90 : el.kind === 'wall' ? 35 : 22}
-                        />
-                        {(el.kind === 'room' || el.kind === 'furniture') && (
-                          <text
-                            x={el.x + el.w / 2}
-                            y={-(el.y + el.h / 2)}
-                            transform="scale(1, -1)"
-                            textAnchor="middle"
-                            dominantBaseline="middle"
-                            fill={el.kind === 'room' ? '#eef2ff' : '#cbd5e1'}
-                            fontSize={el.kind === 'room' ? Math.max(150, Math.min(240, Math.round(el.w * 0.085))) : 150}
-                            fontWeight={el.kind === 'room' ? '600' : '400'}
-                          >
-                            {el.label}
-                            {el.kind === 'room' ? ` (${((el.w * el.h) / 1e6).toFixed(1)} m²)` : ''}
-                          </text>
-                        )}
-                      </g>
-                    )
-                  }),
-              )}
-              {/* Overall dimensions */}
-              <line x1={0} y1={-600} x2={model.widthMm} y2={-600} stroke="#4f7cff" strokeWidth={24} />
-              <text
-                x={model.widthMm / 2}
-                y={880}
-                transform="scale(1, -1)"
-                textAnchor="middle"
-                fill="#8eb0ff"
-                fontSize={280}
-              >
-                {model.widthMm} mm ({(model.widthMm / 1000).toFixed(1)} m)
-              </text>
-            </g>
-          </svg>
+          {canvasMode === '3d' ? (
+            <FloorPlan3D
+              model={model}
+              selectedId={selectedId}
+              onSelect={setSelectedId}
+              onDoubleClickElement={openInlineAtCoords}
+            />
+          ) : (
+            <svg
+              viewBox={`${viewBox.x} ${viewBox.y} ${viewBox.w} ${viewBox.h}`}
+              className="h-full w-full select-none"
+            >
+              <g transform={`translate(0, ${model.depthMm}) scale(1, -1)`}>
+                {['room', 'furniture', 'wall', 'door', 'window', 'column'].map((kind) =>
+                  model.elements
+                    .filter((e) => e.kind === kind)
+                    .map((el) => {
+                      const isSel = el.id === selectedId
+                      return (
+                        <g
+                          key={el.id}
+                          className="cursor-pointer"
+                          onClick={(ev) => { ev.stopPropagation(); setSelectedId(el.id) }}
+                          onDoubleClick={(ev) => openInlineAt(el, ev)}
+                        >
+                          <rect
+                            x={el.x}
+                            y={el.y}
+                            width={el.w}
+                            height={el.h}
+                            fill={el.fill}
+                            stroke={isSel ? '#8ab4f8' : el.color}
+                            strokeWidth={isSel ? 90 : el.kind === 'wall' ? 35 : 22}
+                          />
+                          {(el.kind === 'room' || el.kind === 'furniture') && (
+                            <text
+                              x={el.x + el.w / 2}
+                              y={
+                                el.kind !== 'room'
+                                  ? -(el.y + el.h / 2)
+                                  : el.id === 'room_living' || el.id.startsWith('room_bed_b_')
+                                    ? -(el.y + el.h * 0.84)
+                                    : el.id === 'room_kitchen' || el.id.startsWith('room_bed_t_') || el.id === 'room_bed_1'
+                                      ? -(el.y + el.h * 0.22)
+                                      : -(el.y + el.h / 2)
+                              }
+                              transform="scale(1, -1)"
+                              textAnchor="middle"
+                              dominantBaseline="middle"
+                              fill={el.kind === 'room' ? '#e8edf7' : '#cbd5e1'}
+                              fontSize={el.kind === 'room' ? Math.max(145, Math.min(220, Math.round(el.w * 0.075))) : 140}
+                              fontWeight={el.kind === 'room' ? '600' : '400'}
+                              opacity={el.kind === 'room' ? 0.92 : 0.85}
+                            >
+                              {el.label}
+                              {el.kind === 'room' ? ` (${((el.w * el.h) / 1e6).toFixed(1)} m²)` : ''}
+                            </text>
+                          )}
+                        </g>
+                      )
+                    }),
+                )}
+                <line x1={0} y1={-600} x2={model.widthMm} y2={-600} stroke="#8ab4f8" strokeWidth={24} opacity={0.75} />
+                <text
+                  x={model.widthMm / 2}
+                  y={880}
+                  transform="scale(1, -1)"
+                  textAnchor="middle"
+                  fill="#aecbfa"
+                  fontSize={280}
+                >
+                  {model.widthMm} mm ({(model.widthMm / 1000).toFixed(1)} m)
+                </text>
+              </g>
+            </svg>
+          )}
+
+          {canvasMode === '2d' && (
+            <div className="pointer-events-none absolute bottom-3 left-3 rounded-full border border-white/[0.08] bg-[#141519]/75 px-3 py-1 text-[11px] text-[#9aa0a6] backdrop-blur-md">
+              Double-click any element for inline AI edit
+            </div>
+          )}
 
           {/* VS Code–style Double-Click Inline Mini Chat Agent */}
           {selectedEl && inlinePos && (
             <div
               role="dialog"
               aria-label={`Inline AI edit for ${selectedEl.label}`}
-              className="absolute z-30 w-80 rounded-xl border border-[#4f7cff]/70 bg-[#12121b]/95 p-3 shadow-2xl backdrop-blur-md"
+              className="absolute z-30 w-80 rounded-2xl border border-[#8ab4f8]/40 bg-[#18191f]/92 p-3 shadow-2xl backdrop-blur-xl"
               style={{ left: inlinePos.x, top: inlinePos.y }}
               onClick={(e) => e.stopPropagation()}
             >
               <div className="mb-2 flex items-center justify-between gap-2">
                 <div className="min-w-0">
                   <div className="truncate text-xs font-semibold text-white">{selectedEl.label}</div>
-                  <div className="num text-[11px] text-[#9ca3af]">
+                  <div className="num text-[11px] text-[#9aa0a6]">
                     {selectedEl.layer} · {(selectedEl.w / 1000).toFixed(2)}m × {(selectedEl.h / 1000).toFixed(2)}m
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => setInlinePos(null)}
-                  className="rounded px-1.5 py-0.5 text-xs text-[#9ca3af] hover:bg-[#222232] hover:text-white"
+                  className="rounded-full px-1.5 py-0.5 text-xs text-[#9aa0a6] hover:bg-white/[0.08] hover:text-white"
                 >
                   ✕
                 </button>
@@ -273,12 +344,12 @@ export default function StitchStudio({ initialPrompt, onBackHome }: Props) {
                   autoFocus
                   value={inlineInput}
                   onChange={(e) => setInlineInput(e.target.value)}
-                  placeholder="Edit element… e.g. wider 600mm, rename to Study"
-                  className="min-w-0 flex-1 rounded-lg border border-[#2d2d40] bg-[#0a0a10] px-2.5 py-1.5 text-xs text-white outline-none focus:border-[#4f7cff]"
+                  placeholder="wider 600mm, rename to Study…"
+                  className="min-w-0 flex-1 rounded-xl border border-white/10 bg-[#111216] px-2.5 py-1.5 text-xs text-white outline-none focus:border-[#8ab4f8]"
                 />
                 <button
                   type="submit"
-                  className="rounded-lg bg-[#4f7cff] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#3f6df5]"
+                  className="rounded-xl bg-[#f1f3f4] px-3 py-1.5 text-xs font-semibold text-[#111216] hover:bg-white"
                 >
                   Fix
                 </button>
@@ -289,7 +360,7 @@ export default function StitchStudio({ initialPrompt, onBackHome }: Props) {
                     key={qa}
                     type="button"
                     onClick={() => handleInlineSubmit(qa)}
-                    className="rounded-md border border-[#2a2a3a] bg-[#191926] px-2 py-0.5 text-[10px] text-[#cbd5e1] hover:border-[#4f7cff] hover:text-white"
+                    className="rounded-full border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 text-[10px] text-[#d4d8df] hover:border-white/25 hover:text-white"
                   >
                     {qa}
                   </button>
@@ -300,14 +371,14 @@ export default function StitchStudio({ initialPrompt, onBackHome }: Props) {
         </div>
       </div>
 
-      {/* Right-Side AI Chat Sidebar (opposite of Stitch's left side) */}
-      <aside aria-label="AI CAD Chat" className="flex min-h-0 flex-col bg-[#0e0e14]">
-        <div className="flex items-center justify-between border-b border-[#222230] px-4 py-3">
+      {/* Right-Side AI Architect Chat */}
+      <aside aria-label="AI CAD Chat" className="flex min-h-0 flex-col bg-[#141519]">
+        <div className="flex items-center justify-between border-b border-white/[0.07] px-4 py-3">
           <div>
-            <h3 className="text-sm font-semibold text-white">AI Architect Agent</h3>
-            <p className="text-[11px] text-[#9ca3af]">Calculated planning · live edits · double-click any element</p>
+            <h3 className="text-sm font-semibold text-[#f1f3f4]">Architect Agent</h3>
+            <p className="text-[11px] text-[#9aa0a6]">Live planning &amp; edits</p>
           </div>
-          <span className="rounded-full border border-[#25365e] bg-[#11192e] px-2 py-0.5 text-[10px] text-[#8eb0ff]">
+          <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-[10px] font-medium text-[#aecbfa]">
             {model.bhk}BHK
           </span>
         </div>
@@ -316,18 +387,20 @@ export default function StitchStudio({ initialPrompt, onBackHome }: Props) {
           {messages.map((m, i) => (
             <div
               key={i}
-              className={`rounded-xl border p-3 ${
+              className={`rounded-2xl border p-3 ${
                 m.role === 'user'
-                  ? 'ml-6 border-[#2c3b66] bg-[#131b30] text-[#e2e8f0]'
-                  : 'mr-2 border-[#232333] bg-[#15151f] text-[#cbd5e1]'
+                  ? 'ml-6 border-white/10 bg-[#1f2636] text-[#f1f3f4]'
+                  : 'mr-2 border-white/[0.07] bg-[#1a1b21] text-[#d4d8df]'
               }`}
             >
-              <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-[#9ca3af]">
-                {m.role === 'user' ? 'You' : 'Cad-Lab Agent'}
+              <div className="mb-1 text-[10px] font-medium uppercase tracking-wider text-[#9aa0a6]">
+                {m.role === 'user' ? 'You' : 'Agent'}
               </div>
-              <p className="leading-relaxed">{m.text}</p>
+              <p className="leading-relaxed">
+                <RichText text={m.text} />
+              </p>
               {m.steps && (
-                <ul className="mt-2 list-disc space-y-1 pl-4 text-[11px] text-[#9ca3af]">
+                <ul className="mt-2 list-disc space-y-1 pl-4 text-[11px] text-[#9aa0a6]">
                   {m.steps.map((s, si) => (
                     <li key={si}>{s}</li>
                   ))}
@@ -337,18 +410,18 @@ export default function StitchStudio({ initialPrompt, onBackHome }: Props) {
           ))}
         </div>
 
-        <form onSubmit={handleChatSend} className="border-t border-[#222230] p-3">
+        <form onSubmit={handleChatSend} className="border-t border-white/[0.07] p-3">
           <div className="flex gap-2">
             <input
               type="text"
               value={chatInput}
               onChange={(e) => setChatInput(e.target.value)}
-              placeholder="e.g. 3BHK 16m x 12m, add balcony, undo…"
-              className="min-w-0 flex-1 rounded-xl border border-[#2b2b3d] bg-[#14141e] px-3 py-2 text-xs text-white outline-none focus:border-[#4f7cff]"
+              placeholder="e.g. 3BHK 16×12m, add balcony, undo"
+              className="min-w-0 flex-1 rounded-full border border-white/10 bg-[#111216] px-3.5 py-2 text-xs text-white outline-none focus:border-[#8ab4f8]"
             />
             <button
               type="submit"
-              className="rounded-full bg-[#f1f3f4] px-4 py-2 text-xs font-semibold text-[#191a1f] hover:bg-white"
+              className="rounded-full bg-[#f1f3f4] px-4 py-2 text-xs font-semibold text-[#111216] transition hover:bg-white"
             >
               Send
             </button>
