@@ -1,0 +1,230 @@
+export type CadTool =
+  | 'select'
+  | 'line'
+  | 'polyline'
+  | 'circle'
+  | 'arc'
+  | 'rect'
+  | 'ellipse'
+  | 'polygon'
+  | 'spline'
+  | 'hatch'
+  | 'point'
+  | 'text'
+  | 'dimension'
+  | 'move'
+  | 'copy'
+  | 'rotate'
+  | 'mirror'
+  | 'scale'
+  | 'offset'
+  | 'trim'
+  | 'fillet'
+  | 'array'
+  | 'measure_dist'
+  | 'measure_area'
+  | 'block_place'
+  | 'pan'
+
+export type EntityType =
+  | 'line'
+  | 'polyline'
+  | 'circle'
+  | 'arc'
+  | 'rect'
+  | 'ellipse'
+  | 'polygon'
+  | 'spline'
+  | 'hatch'
+  | 'point'
+  | 'text'
+  | 'dimension'
+  | 'block'
+
+export type Linetype = 'ByLayer' | 'Continuous' | 'Dashed' | 'Center' | 'Hidden'
+
+export type VisualStyle =
+  | '2D Wireframe'
+  | 'Conceptual'
+  | 'Realistic'
+  | 'Shaded'
+  | 'Shaded with Edges'
+  | 'Wireframe'
+
+export type RibbonTab =
+  | 'Home'
+  | 'Insert'
+  | 'Annotate'
+  | 'Parametric'
+  | 'View'
+  | 'Manage'
+  | 'Output'
+  | 'Add-ins'
+  | 'Collaborate'
+  | 'Express Tools'
+  | 'Featured Apps'
+
+export interface Vec2 {
+  x: number
+  y: number
+}
+
+export interface CadLayer {
+  id: string
+  name: string
+  color: string
+  visible: boolean
+  frozen: boolean
+  locked: boolean
+  linetype: Exclude<Linetype, 'ByLayer'>
+  lineweight: number
+}
+
+export interface DimensionStyle {
+  id: string
+  name: string
+  textHeight: number
+  arrowSize: number
+  precision: number
+  color: string
+  unitSuffix: string
+  extOffset: number
+}
+
+export interface CadEntity {
+  id: string
+  type: EntityType
+  layerId: string
+  color: string // 'ByLayer' or hex
+  linetype: Linetype
+  lineweight: number // 0 = ByLayer, else px/mm representation
+  transparency: number // 0..90
+  material: string
+  thickness: number // 3D extrusion height in meters
+  groupId?: string
+  // Geometry (world coordinates in meters)
+  x?: number
+  y?: number
+  x2?: number
+  y2?: number
+  w?: number
+  h?: number
+  r?: number
+  rx?: number
+  ry?: number
+  sides?: number
+  startAngle?: number // radians
+  endAngle?: number // radians
+  points?: Vec2[]
+  closed?: boolean
+  text?: string
+  fontSize?: number
+  dimStyleId?: string
+  dimOffset?: number
+  blockName?: string
+  rotation?: number // radians
+  scale?: number
+  hatchPattern?: 'solid' | 'ansi31' | 'grid' | 'dots'
+  label?: string
+}
+
+export interface SnapResult {
+  point: Vec2
+  kind: 'endpoint' | 'midpoint' | 'center' | 'quadrant' | 'intersection' | 'grid'
+}
+
+export interface XRefItem {
+  id: string
+  name: string
+  path: string
+  visible: boolean
+  entityCount: number
+  opacity: number
+}
+
+export interface CadDocument {
+  id: string
+  name: string
+  filePath?: string | null
+  dirty: boolean
+  units: 'm' | 'mm' | 'ft'
+  entities: CadEntity[]
+  layers: CadLayer[]
+  activeLayerId: string
+  dimStyles: DimensionStyle[]
+  activeDimStyleId: string
+  visualStyle: VisualStyle
+  layout: 'Model' | 'Layout1' | 'Layout2'
+  activeSheetId: string
+  xrefs: XRefItem[]
+  historyPast: CadEntity[][]
+  historyFuture: CadEntity[][]
+}
+
+export interface DraftingSettings {
+  grid: boolean
+  snap: boolean
+  ortho: boolean
+  polar: boolean
+  osnap: boolean
+  lwDisplay: boolean
+  gridStep: number
+  snapStep: number
+}
+
+export interface PlotSettings {
+  printer: 'pdf' | 'svg' | 'dxf'
+  paperSize: 'ISO A4' | 'ISO A3' | 'ISO A2' | 'ISO A1'
+  orientation: 'landscape' | 'portrait'
+  plotArea: 'Extents' | 'Display'
+  fitToPaper: boolean
+  scale: string
+  plotStyle: 'monochrome.ctb' | 'acad.ctb'
+}
+
+export interface SheetInfo {
+  id: string
+  code: string
+  title: string
+}
+
+export const PAPER_SIZES_MM: Record<PlotSettings['paperSize'], { w: number; h: number }> = {
+  'ISO A4': { w: 297, h: 210 },
+  'ISO A3': { w: 420, h: 297 },
+  'ISO A2': { w: 594, h: 420 },
+  'ISO A1': { w: 841, h: 594 },
+}
+
+export const PROJECT_SHEETS: SheetInfo[] = [
+  { id: 'A01', code: 'A01', title: 'Floor Plan' },
+  { id: 'A02', code: 'A02', title: 'Elevation' },
+  { id: 'A03', code: 'A03', title: 'Section' },
+  { id: 'A04', code: 'A04', title: 'Details' },
+  { id: 'A05', code: 'A05', title: 'Site Plan' },
+]
+
+export const DEFAULT_LAYERS: CadLayer[] = [
+  { id: '0', name: '0', color: '#f1f5f9', visible: true, frozen: false, locked: false, linetype: 'Continuous', lineweight: 0.25 },
+  { id: 'walls', name: 'Walls', color: '#e2e8f0', visible: true, frozen: false, locked: false, linetype: 'Continuous', lineweight: 0.5 },
+  { id: 'doors', name: 'Doors', color: '#4ade80', visible: true, frozen: false, locked: false, linetype: 'Continuous', lineweight: 0.25 },
+  { id: 'windows', name: 'Windows', color: '#38bdf8', visible: true, frozen: false, locked: false, linetype: 'Continuous', lineweight: 0.25 },
+  { id: 'furniture', name: 'Furniture', color: '#60a5fa', visible: true, frozen: false, locked: false, linetype: 'Continuous', lineweight: 0.18 },
+  { id: 'dimensions', name: 'Dimensions', color: '#f8fafc', visible: true, frozen: false, locked: false, linetype: 'Continuous', lineweight: 0.15 },
+  { id: 'text', name: 'Text', color: '#e879f9', visible: true, frozen: false, locked: false, linetype: 'Continuous', lineweight: 0.18 },
+  { id: 'hatch', name: 'Hatch', color: '#94a3b8', visible: true, frozen: false, locked: false, linetype: 'Continuous', lineweight: 0.13 },
+]
+
+export const DEFAULT_DIM_STYLES: DimensionStyle[] = [
+  { id: 'standard', name: 'Standard', textHeight: 0.28, arrowSize: 0.2, precision: 2, color: '#f8fafc', unitSuffix: ' m', extOffset: 0.12 },
+  { id: 'iso25', name: 'ISO-25', textHeight: 0.24, arrowSize: 0.16, precision: 2, color: '#93c5fd', unitSuffix: ' m', extOffset: 0.1 },
+  { id: 'annotative', name: 'Annotative', textHeight: 0.34, arrowSize: 0.24, precision: 3, color: '#fde047', unitSuffix: ' m', extOffset: 0.15 },
+]
+
+export const VISUAL_STYLES: VisualStyle[] = [
+  '2D Wireframe',
+  'Conceptual',
+  'Realistic',
+  'Shaded',
+  'Shaded with Edges',
+  'Wireframe',
+]

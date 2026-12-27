@@ -16,6 +16,7 @@ import RunSummary from './components/RunSummary'
 import SpecLine from './components/SpecLine'
 import SceneList from './components/SceneList'
 import Viewer3D, { type Layers, type Preset, type SceneItem, type Subject, type ViewRequest } from './components/Viewer3D'
+import AutoCadWorkbench from './autocad/AutoCadWorkbench'
 import CollabTab from './collab/CollabTab'
 import InteropTab from './interop/InteropTab'
 import PerfTab from './perf/PerfTab'
@@ -41,13 +42,14 @@ import TalkButton from './voice/TalkButton'
 import { CallMePanel, NarrateControl, ReviewVoice, VoiceSettings } from './voice/VoiceControls'
 import { useVoiceStatus } from './voice/voiceApi'
 
-type View = 'studio' | 'design' | 'review' | 'results' | 'perf' | 'collab' | 'interop' | 'verify'
+type View = 'cad' | 'studio' | 'design' | 'review' | 'results' | 'perf' | 'collab' | 'interop' | 'verify'
 type Theme = 'system' | 'light' | 'dark'
 // wide >= 1280, mid 1024-1279, drawer 768-1023, narrow below that (also what 200% zoom gives)
 type Mode = 'wide' | 'mid' | 'drawer' | 'narrow'
 type MobileTab = 'scene' | 'brief' | 'checks' | 'proposals'
 
 const VIEWS: { id: View; label: string }[] = [
+  { id: 'cad', label: 'CAD' },
   { id: 'studio', label: 'Studio' },
   { id: 'design', label: 'Design' },
   { id: 'review', label: 'Review' },
@@ -133,7 +135,8 @@ function Switch({ on, onChange, label, hint }: { on: boolean; onChange: (on: boo
 }
 
 export default function App() {
-  const [view, setView] = useState<View>('design')
+  const isElectronDesktop = typeof window !== 'undefined' && Boolean(window.cadDesktop?.isDesktop)
+  const [view, setView] = useState<View>(() => (isElectronDesktop ? 'cad' : 'design'))
   const [inspectorTab, setInspectorTab] = useState<'caliper' | 'settings'>('caliper')
   const [twins, setTwins] = useState<DeviceTwin[] | null>(null)
   const [twinsError, setTwinsError] = useState<string | null>(null)
@@ -189,7 +192,7 @@ export default function App() {
     if (p === '/acceptable-use') return 'acceptable-use'
     return null
   })
-  const [showLanding, setShowLanding] = useState(true)
+  const [showLanding, setShowLanding] = useState(() => !isElectronDesktop)
   const [studioPrompt, setStudioPrompt] = useState<string | undefined>(undefined)
   const [authModal, setAuthModal] = useState<'signin' | 'signup' | null>(null)
   const [authNotice, setAuthNotice] = useState<string | null>(null)
@@ -787,6 +790,16 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPop)
   }, [])
 
+  // Inside the offline Windows Desktop app, render the full AutoCAD workstation directly (no web chrome)
+  if (isElectronDesktop && view === 'cad') {
+    return (
+      <AutoCadWorkbench
+        isDesktop
+        onOpenExternalTab={(t) => setView(t)}
+      />
+    )
+  }
+
   if (legalDoc) {
     return <LegalPage doc={legalDoc} onNavigate={openLegal} onBack={closeLegal} />
   }
@@ -953,9 +966,9 @@ export default function App() {
       </header>
 
       <main
-        className={`relative row-start-2 min-h-0 min-w-0 ${(view === 'studio' || view === 'results' || view === 'perf' || view === 'collab' || view === 'interop' || view === 'verify') ? 'col-span-full' : 'col-start-1'} ${(view === 'studio' || view === 'results' || view === 'perf' || view === 'collab' || view === 'interop' || view === 'verify') && !narrow ? 'row-end-4' : ''}`}
+        className={`relative row-start-2 min-h-0 min-w-0 ${(view === 'cad' || view === 'studio' || view === 'results' || view === 'perf' || view === 'collab' || view === 'interop' || view === 'verify') ? 'col-span-full' : 'col-start-1'} ${(view === 'cad' || view === 'studio' || view === 'results' || view === 'perf' || view === 'collab' || view === 'interop' || view === 'verify') && !narrow ? 'row-end-4' : ''}`}
         onDragOver={(e) => {
-          if (view === 'studio' || view === 'results' || view === 'perf' || view === 'collab' || view === 'interop' || view === 'verify' || !e.dataTransfer.types.includes('Files')) return
+          if (view === 'cad' || view === 'studio' || view === 'results' || view === 'perf' || view === 'collab' || view === 'interop' || view === 'verify' || !e.dataTransfer.types.includes('Files')) return
           e.preventDefault()
           setDragging(true)
         }}
@@ -1007,7 +1020,15 @@ export default function App() {
         {(view === 'design' || view === 'review') && (
           <BackendBanner backend={backendState} recording={recording} lost={!replay && reach === 'down'} />
         )}
-        {view === 'studio' ? (
+        {view === 'cad' ? (
+          <div className="h-full min-h-0">
+            <AutoCadWorkbench
+              isDesktop={isElectronDesktop}
+              onOpenExternalTab={(t) => setView(t)}
+              onBackToLanding={() => setShowLanding(true)}
+            />
+          </div>
+        ) : view === 'studio' ? (
           <div className="h-full min-h-0">
             <StitchStudio initialPrompt={studioPrompt} onBackHome={() => setShowLanding(true)} />
           </div>

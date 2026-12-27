@@ -38,3 +38,9 @@ native/**/*.o
 native/**/build/
 integrations/autocad/bin/
 integrations/autocad/obj/
+
+# desktop Electron packaging outputs
+desktop/node_modules/
+desktop/app/
+desktop/native/
+desktop/release/
