@@ -1,40 +1,91 @@
-﻿# Cad-Lab 2026 — One-Command Windows Installer (PowerShell)
+﻿# Cad-Lab 2026 — Fast IPv4 Windows Installer (PowerShell)
 # Usage:
-#   irm https://raw.githubusercontent.com/Niss54/Cad-Lab/main/install.ps1 | iex
+#   curl.exe -4 -fsSL https://raw.githubusercontent.com/Niss54/Cad-Lab/main/install.ps1 -o "$env:TEMP\cadlab.ps1"; & "$env:TEMP\cadlab.ps1"
 #
-# What it does:
-#   1. Tries to download the pre-built Windows NSIS installer from the latest GitHub Release (v6.0.0).
-#   2. If no release asset is published yet, clones https://github.com/Niss54/Cad-Lab.git,
-#      installs ui/ + desktop/ dependencies, builds the desktop UI, and builds the local installer.
+# Uses curl.exe -4 (built into Windows 10/11) to avoid PowerShell 5.1 IPv6 hangs
+# and the slow Invoke-WebRequest progress-bar bug.
 
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
+
 $Repo = 'Niss54/Cad-Lab'
 $Version = '6.2.0'
 $AssetName = "Cad-Lab.2026.Setup.$Version.exe"
 $LocalBuiltName = "Cad-Lab 2026 Setup $Version.exe"
 $ReleaseUrl = "https://github.com/$Repo/releases/download/v$Version/$AssetName"
-$TempExe = Join-Path $env:TEMP "Cad-Lab-2026-Setup-$Version.exe"
+$TempExe = Join-Path $env:TEMP $AssetName
+$HasCurl = [bool](Get-Command curl.exe -ErrorAction SilentlyContinue)
 
 Write-Host ""
 Write-Host "=== Cad-Lab 2026 Installer (v$Version) ===" -ForegroundColor Cyan
 
-# Attempt 1: Download official GitHub Release installer
-try {
-  Write-Host "Checking GitHub Release asset..." -ForegroundColor Gray
-  $head = Invoke-WebRequest -Uri $ReleaseUrl -Method Head -UseBasicParsing -ErrorAction Stop
-  if ($head.StatusCode -eq 200) {
-    Write-Host "Downloading $AssetName ..." -ForegroundColor Green
-    Invoke-WebRequest -Uri $ReleaseUrl -OutFile $TempExe -UseBasicParsing
-    Write-Host "Launching installer: $TempExe" -ForegroundColor Green
-    Start-Process -FilePath $TempExe
-    Write-Host "Note: Unsigned build - if SmartScreen appears, click 'More info' -> 'Run anyway'." -ForegroundColor Yellow
-    return
+# Step 1: Check latest GitHub Release URL (with fast IPv4 timeout)
+$DownloadUrl = $ReleaseUrl
+$ExpectedSha256 = $null
+if ($HasCurl) {
+  try {
+    $json = & curl.exe -4 -fsSL --connect-timeout 10 --max-time 15 -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$Repo/releases/latest" 2>$null
+    if ($LASTEXITCODE -eq 0 -and $json) {
+      $rel = $json | ConvertFrom-Json
+      $exe = $rel.assets | Where-Object { $_.name -match '\.exe$' -and $_.name -notmatch 'blockmap' } | Select-Object -First 1
+      if ($exe -and $exe.browser_download_url) {
+        $DownloadUrl = $exe.browser_download_url
+        $AssetName = $exe.name
+        $TempExe = Join-Path $env:TEMP $AssetName
+        if ($exe.digest -is [string] -and $exe.digest.StartsWith('sha256:')) {
+          $ExpectedSha256 = $exe.digest.Substring(7).ToLower()
+        }
+        Write-Host "Latest release found: $($rel.tag_name) ($AssetName)" -ForegroundColor Gray
+      }
+    }
+  } catch {
+    Write-Host "Using pinned v$Version URL (API lookup skipped)." -ForegroundColor DarkGray
   }
-} catch {
-  Write-Host "No pre-built release binary found yet. Falling back to source build..." -ForegroundColor Yellow
 }
 
-# Attempt 2: Clone & build locally (requires git + Node.js >= 20)
+# Step 2: Dry-run short-circuit for automated verification
+if ($env:CADLAB_DRY_RUN -eq '1') {
+  Write-Host "DRY_RUN OK: URL=$DownloadUrl SHA256=$ExpectedSha256" -ForegroundColor Green
+  return
+}
+
+# Step 3: Download installer with live progress bar (IPv4, retries, timeouts)
+$Downloaded = $false
+try {
+  Write-Host "Downloading $AssetName ..." -ForegroundColor Green
+  if ($HasCurl) {
+    & curl.exe -4 -fL --connect-timeout 15 --retry 3 --retry-delay 2 --progress-bar -o $TempExe $DownloadUrl
+    if ($LASTEXITCODE -ne 0) { throw "curl exit code $LASTEXITCODE" }
+  } else {
+    Invoke-WebRequest -Uri $DownloadUrl -OutFile $TempExe -UseBasicParsing -TimeoutSec 300
+  }
+  if (-not (Test-Path $TempExe) -or (Get-Item $TempExe).Length -lt 1048576) {
+    throw "Downloaded file missing or too small."
+  }
+  if ($ExpectedSha256) {
+    Write-Host "Verifying SHA-256 checksum..." -ForegroundColor Gray
+    $ActualSha256 = (Get-FileHash -Path $TempExe -Algorithm SHA256).Hash.ToLower()
+    if ($ActualSha256 -ne $ExpectedSha256) {
+      Remove-Item -Force $TempExe -ErrorAction SilentlyContinue
+      throw "SHA-256 mismatch! Expected $ExpectedSha256, got $ActualSha256"
+    }
+    Write-Host "SHA-256 verified OK." -ForegroundColor Green
+  }
+  $Downloaded = $true
+} catch {
+  Write-Host "Release download failed: $($_.Exception.Message)" -ForegroundColor Yellow
+  Write-Host "Falling back to cloning and building from source..." -ForegroundColor Yellow
+}
+
+if ($Downloaded) {
+  Write-Host "Launching installer: $TempExe" -ForegroundColor Green
+  Write-Host "Note: Unsigned build - if SmartScreen appears, click 'More info' -> 'Run anyway'." -ForegroundColor Yellow
+  Start-Process -FilePath $TempExe
+  return
+}
+
+# Step 4: Source build fallback (requires git + Node.js >= 20)
 foreach ($cmd in @('git', 'node', 'npm')) {
   if (-not (Get-Command $cmd -ErrorAction SilentlyContinue)) {
     throw "Required tool '$cmd' is missing. Install Git and Node.js 20+ and re-run this script."

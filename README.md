@@ -54,16 +54,16 @@ Every edit and selection updates **simultaneously** in 2D SVG drafting (left) an
 
 ## Install
 
-### Option 1: One-Line Windows Install (PowerShell) — Recommended
-Downloads the Windows installer from GitHub Releases if published, or automatically clones & builds `Cad-Lab 2026 Setup 6.0.0.exe` locally (requires **Git** + **Node.js 20+** when building from source):
+### Option 1: One-Line Windows Install (PowerShell — Fast IPv4) — Recommended
+Downloads the latest Windows installer directly using `curl.exe -4` (avoids PowerShell IPv6 hangs & slow progress bars), verifies SHA-256, and launches the setup wizard:
 
 ```powershell
-irm https://raw.githubusercontent.com/Niss54/Cad-Lab/main/install.ps1 | iex
+curl.exe -4 -fsSL https://raw.githubusercontent.com/Niss54/Cad-Lab/main/install.ps1 -o "$env:TEMP\cadlab.ps1"; & "$env:TEMP\cadlab.ps1"
 ```
 
-### Option 2: Windows CMD
+### Option 2: Windows CMD (Fast IPv4, Live Progress Bar)
 ```bat
-curl -fsSL https://raw.githubusercontent.com/Niss54/Cad-Lab/main/install.cmd -o install.cmd && install.cmd
+curl.exe -4 -fSL https://raw.githubusercontent.com/Niss54/Cad-Lab/main/install.cmd -o install.cmd && install.cmd
 ```
 
 ### Option 3: Run From Source (Web + Desktop)
