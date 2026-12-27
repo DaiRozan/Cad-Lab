@@ -6,6 +6,8 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: { port: 5173 },
   build: {
+    // Do not ship readable source maps in production bundles
+    sourcemap: false,
     // three.js + drei is ~1 MB on its own; it's one cacheable chunk served over the LAN
     chunkSizeWarningLimit: 1100,
     rollupOptions: {

@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { IconLogo } from '../components/icons'
 import type { LocalUser } from './AuthModal'
 import CadHero3D from './CadHero3D'
+import type { LegalDoc } from './LegalPage'
 import { parseDesignPrompt } from './floorplanEngine'
 
 interface Props {
@@ -10,6 +11,7 @@ interface Props {
   onSignOut: () => void
   onSubmitPrompt: (prompt: string) => void
   onEnterStudio: () => void
+  onOpenLegal: (doc: LegalDoc) => void
 }
 
 const STARTER_CHIPS = [
@@ -18,7 +20,7 @@ const STARTER_CHIPS = [
   { label: 'Mechanical Stand', prompt: 'Design a desk stand for the ZenScreen MB169CK' },
 ]
 
-export default function StitchLanding({ user, onOpenAuth, onSignOut, onSubmitPrompt, onEnterStudio }: Props) {
+export default function StitchLanding({ user, onOpenAuth, onSignOut, onSubmitPrompt, onEnterStudio, onOpenLegal }: Props) {
   const [prompt, setPrompt] = useState('')
   const preview = useMemo(() => (prompt.trim() ? parseDesignPrompt(prompt) : null), [prompt])
 
@@ -165,6 +167,23 @@ export default function StitchLanding({ user, onOpenAuth, onSignOut, onSubmitPro
           ))}
         </div>
       </main>
+
+      {/* Ultra-quiet legal footer */}
+      <footer className="relative z-10 flex h-10 shrink-0 items-center justify-center gap-3 px-6 text-[11px] text-[#70757a]">
+        <span>© 2026 Cad-Lab</span>
+        <span aria-hidden="true">·</span>
+        <button type="button" onClick={() => onOpenLegal('terms')} className="transition hover:text-[#cbd5e1]">
+          Terms
+        </button>
+        <span aria-hidden="true">·</span>
+        <button type="button" onClick={() => onOpenLegal('privacy')} className="transition hover:text-[#cbd5e1]">
+          Privacy
+        </button>
+        <span aria-hidden="true">·</span>
+        <button type="button" onClick={() => onOpenLegal('acceptable-use')} className="transition hover:text-[#cbd5e1]">
+          Acceptable Use
+        </button>
+      </footer>
     </div>
   )
 }

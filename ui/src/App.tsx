@@ -20,6 +20,7 @@ import CollabTab from './collab/CollabTab'
 import InteropTab from './interop/InteropTab'
 import PerfTab from './perf/PerfTab'
 import AuthModal, { type LocalUser } from './stitch/AuthModal'
+import LegalPage, { type LegalDoc } from './stitch/LegalPage'
 import { parseDesignPrompt } from './stitch/floorplanEngine'
 import StitchLanding from './stitch/StitchLanding'
 import StitchStudio from './stitch/StitchStudio'
@@ -181,6 +182,13 @@ export default function App() {
   // Stitch dark-only mode
   const [theme, setTheme] = useState<Theme>('dark')
   // Stitch landing gate + workspace auth (email/password or real Google OAuth)
+  const [legalDoc, setLegalDoc] = useState<LegalDoc | null>(() => {
+    const p = window.location.pathname.replace(/\/+$/, '')
+    if (p === '/terms') return 'terms'
+    if (p === '/privacy') return 'privacy'
+    if (p === '/acceptable-use') return 'acceptable-use'
+    return null
+  })
   const [showLanding, setShowLanding] = useState(true)
   const [studioPrompt, setStudioPrompt] = useState<string | undefined>(undefined)
   const [authModal, setAuthModal] = useState<'signin' | 'signup' | null>(null)
@@ -754,6 +762,35 @@ export default function App() {
       })
   }, [])
 
+  const openLegal = (doc: LegalDoc) => {
+    setLegalDoc(doc)
+    try {
+      window.history.pushState(null, '', `/${doc}`)
+    } catch {}
+  }
+  const closeLegal = () => {
+    setLegalDoc(null)
+    try {
+      window.history.pushState(null, '', '/')
+    } catch {}
+  }
+
+  useEffect(() => {
+    const onPop = () => {
+      const p = window.location.pathname.replace(/\/+$/, '')
+      if (p === '/terms') setLegalDoc('terms')
+      else if (p === '/privacy') setLegalDoc('privacy')
+      else if (p === '/acceptable-use') setLegalDoc('acceptable-use')
+      else setLegalDoc(null)
+    }
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
+
+  if (legalDoc) {
+    return <LegalPage doc={legalDoc} onNavigate={openLegal} onBack={closeLegal} />
+  }
+
   if (showLanding) {
     const gateAction = (action: { type: 'studio' } | { type: 'prompt'; prompt: string }, notice: string) => {
       if (!user) {
@@ -788,6 +825,7 @@ export default function App() {
           onSubmitPrompt={(p) =>
             gateAction({ type: 'prompt', prompt: p }, 'Sign in or sign up to generate your CAD design.')
           }
+          onOpenLegal={openLegal}
         />
         {authModal && (
           <AuthModal
@@ -800,6 +838,7 @@ export default function App() {
               setAuthNotice(null)
               setAuthError(null)
             }}
+            onOpenLegal={openLegal}
             onGoogleStart={() => {
               if (pendingAction) {
                 try {

@@ -1,5 +1,7 @@
 import { useState } from 'react'
 
+import type { LegalDoc } from './LegalPage'
+
 export interface LocalUser {
   name: string
   email: string
@@ -15,6 +17,7 @@ interface Props {
   onClose: () => void
   onAuth: (user: LocalUser) => void
   onGoogleStart?: () => void
+  onOpenLegal?: (doc: LegalDoc) => void
 }
 
 function GoogleIcon() {
@@ -48,6 +51,7 @@ export default function AuthModal({
   onClose,
   onAuth,
   onGoogleStart,
+  onOpenLegal,
 }: Props) {
   const [tab, setTab] = useState<'signin' | 'signup'>(mode)
   const [name, setName] = useState('')
@@ -191,6 +195,34 @@ export default function AuthModal({
             {tab === 'signin' ? 'Sign in' : 'Create account'}
           </button>
         </form>
+
+        <p className="mt-4 text-center text-[11px] leading-relaxed text-[#70757a]">
+          By continuing, you agree to Cad-Lab&rsquo;s{' '}
+          <button
+            type="button"
+            onClick={() => { onClose(); onOpenLegal?.('terms') }}
+            className="text-[#9aa0a6] underline underline-offset-2 hover:text-white"
+          >
+            Terms
+          </button>
+          ,{' '}
+          <button
+            type="button"
+            onClick={() => { onClose(); onOpenLegal?.('privacy') }}
+            className="text-[#9aa0a6] underline underline-offset-2 hover:text-white"
+          >
+            Privacy Policy
+          </button>{' '}
+          &amp;{' '}
+          <button
+            type="button"
+            onClick={() => { onClose(); onOpenLegal?.('acceptable-use') }}
+            className="text-[#9aa0a6] underline underline-offset-2 hover:text-white"
+          >
+            Acceptable Use
+          </button>
+          .
+        </p>
       </div>
     </div>
   )
