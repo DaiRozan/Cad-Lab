@@ -92,7 +92,7 @@ const RIBBON_TABS: RibbonTab[] = [
 export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, isDesktop }: Props) {
   const desktop = isDesktop ?? Boolean(window.cadDesktop?.isDesktop)
 
-  const [docs, setDocs] = useState<CadDocument[]>(() => [createDocument('Drawing1', true)])
+  const [docs, setDocs] = useState<CadDocument[]>(() => [createDocument('Drawing1', false)])
   const [activeDocId, setActiveDocId] = useState<string>(() => docs[0]?.id ?? '')
   const doc = useMemo(() => docs.find((d) => d.id === activeDocId) ?? docs[0], [docs, activeDocId])
 
@@ -115,7 +115,10 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [clipboard, setClipboard] = useState<CadEntity[]>([])
   const [draftPoints, setDraftPoints] = useState<Vec2[]>([])
-  const [cursorWorld, setCursorWorld] = useState<Vec2>({ x: 15, y: 10 })
+  const [cursorWorld, setCursorWorld] = useState<Vec2>({ x: 0, y: 0 })
+  const [cursorScreen, setCursorScreen] = useState<{ x: number; y: number } | null>(null)
+  const [marquee, setMarquee] = useState<{ a: Vec2; b: Vec2 } | null>(null)
+  const [lastTool, setLastTool] = useState<CadTool>('line')
   const [snap, setSnap] = useState<SnapResult | null>(null)
 
   const [settings, setSettings] = useState<DraftingSettings>({
@@ -148,10 +151,8 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
 
   const [cmdInput, setCmdInput] = useState('')
   const [cmdLog, setCmdLog] = useState<string[]>([
-    'Command: _LINE',
-    'Specify first point:',
-    'Specify next point or [Undo]:',
-    'Cad-Lab 2026 ready · Drawing1 (30\'-0" × 20\'-0", exact coordinates). Type HELP or AI 3BHK 36x24.',
+    'Cad-Lab 2026 ready · Blank canvas (Drawing1). Pick Line (L), Rect (REC), Circle (C), or drag box to select.',
+    'Tip: Chain lines continuously · type exact length (e.g. 12) + Enter · C closes · Right-click or Esc ends · Example plans: Design Ctr → Templates.',
   ])
   const [inlineEdit, setInlineEdit] = useState<{ id: string; text: string; x: number; y: number } | null>(null)
   const [nativeCaps, setNativeCaps] = useState<{ rustParser: boolean; cppSidecar: boolean } | null>(null)
@@ -448,10 +449,23 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
       if (e.key === 'F8') { e.preventDefault(); setSettings((s) => ({ ...s, ortho: !s.ortho })); return }
       if (e.key === 'F3') { e.preventDefault(); setSettings((s) => ({ ...s, osnap: !s.osnap })); return }
       if (e.key === 'Escape') {
-        setTool('select'); setDraftPoints([]); setActiveBlock(null); setInlineEdit(null); setShowPlotModal(false)
+        setTool('select'); setDraftPoints([]); setActiveBlock(null); setInlineEdit(null); setShowPlotModal(false); setMarquee(null)
         return
       }
       if (typing) return
+      if (e.key === ' ') {
+        e.preventDefault()
+        if (tool !== 'select' && draftPoints.length > 0) {
+          finishMultiPoint()
+          setDraftPoints([])
+          setTool('select')
+        } else {
+          setTool(lastTool)
+          setDraftPoints([])
+          pushLog(`Command: ${lastTool.toUpperCase()} (repeat)`)
+        }
+        return
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); handleUndo() }
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); handleRedo() }
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); void handleSaveFile(e.shiftKey) }
@@ -461,7 +475,7 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [handleUndo, handleRedo, handleSaveFile, handleCopyClipboard, handlePasteClipboard, handleEraseSelected])
+  }, [tool, draftPoints.length, lastTool, pushLog, handleUndo, handleRedo, handleSaveFile, handleCopyClipboard, handlePasteClipboard, handleEraseSelected])
 
   const screenToWorld = useCallback(
     (clientX: number, clientY: number): Vec2 => {
@@ -585,8 +599,9 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
       }
 
       if (tool === 'line' && pts.length === 2) {
-        commitEntities([...doc.entities, { ...base, type: 'line', x: pts[0].x, y: pts[0].y, x2: pts[1].x, y2: pts[1].y }], `LINE len=${dist(pts[0], pts[1]).toFixed(2)}`)
-        setDraftPoints([])
+        commitEntities([...doc.entities, { ...base, type: 'line', x: pts[0].x, y: pts[0].y, x2: pts[1].x, y2: pts[1].y }], `LINE len=${dist(pts[0], pts[1]).toFixed(2)} ${doc.units} (continue, C=close, Esc/Right-click=end)`)
+        setDraftPoints([pts[1]])
+        setLastTool('line')
       } else if (tool === 'leader' && pts.length === 2) {
         const note = window.prompt('Leader callout:', 'Note') || 'Callout'
         commitEntities([...doc.entities, { ...base, type: 'leader', layerId: 'dimensions', x: pts[0].x, y: pts[0].y, x2: pts[1].x, y2: pts[1].y, text: note, fontSize: 0.6 }], `LEADER "${note}"`)
@@ -726,16 +741,33 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
       if (!raw) return finishMultiPoint()
       setCmdInput('')
       if (/^ai\s+/i.test(raw)) return applyAiPrompt(raw.replace(/^ai\s+/i, ''))
-      const coord = parseCoordInput(raw, draftPoints[draftPoints.length - 1] ?? null)
+      const lastPt = draftPoints[draftPoints.length - 1] ?? null
+      const lower = raw.toLowerCase()
+      // Close active Polyline / Line loop with "C"
+      if ((lower === 'c' || lower === 'close') && draftPoints.length >= 2 && (tool === 'polyline' || tool === 'spline')) {
+        commitEntities([...doc.entities, { id: nextId(), type: tool, layerId: doc.activeLayerId, color: 'ByLayer', linetype: 'ByLayer', lineweight: 0, transparency: 0, material: 'ByLayer', thickness: 0, points: draftPoints, closed: true }], `${tool.toUpperCase()} closed (${draftPoints.length} pts).`)
+        setDraftPoints([])
+        return
+      }
+      // Direct-distance entry: plain number like "12" draws exact length along cursor angle!
+      const numVal = Number(raw)
+      if (Number.isFinite(numVal) && numVal > 0 && lastPt && ['line', 'polyline', 'spline', 'circle', 'polygon', 'arc', 'move', 'copy', 'stretch', 'dimension', 'dim_aligned'].includes(tool)) {
+        const dx = cursorWorld.x - lastPt.x
+        const dy = cursorWorld.y - lastPt.y
+        const ang = Math.hypot(dx, dy) > 1e-4 ? Math.atan2(dy, dx) : 0
+        finishEntityAt({ x: lastPt.x + Math.cos(ang) * numVal, y: lastPt.y + Math.sin(ang) * numVal })
+        return
+      }
+      const coord = parseCoordInput(raw, lastPt)
       if (coord && tool !== 'select') return finishEntityAt(coord)
 
-      const key = raw.toLowerCase()
+      const key = lower
       if (key === 'check' || key === 'audit') return handleUtility('check')
       if (key === 'list' || key === 'li') return handleUtility('list')
       const found = COMMAND_ALIASES[key]
       if (!found) return pushLog(`Unknown command "${raw}". Type HELP.`)
       if (found.action === 'tool' && found.tool) {
-        setTool(found.tool); setDraftPoints([]); setMatchSource(null); pushLog(`Command: ${found.label}`)
+        setTool(found.tool); if (found.tool !== 'select') setLastTool(found.tool); setDraftPoints([]); setMatchSource(null); pushLog(`Command: ${found.label}`)
       } else if (found.cmd === 'erase') handleEraseSelected()
       else if (found.cmd === 'explode') handleExplodeSelected()
       else if (found.cmd === 'group') handleGroupSelected()
@@ -785,7 +817,33 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
     }
     const sn = findSnap(raw, doc.entities, doc.layers, settings, 14 / cam.scale)
     setSnap(sn)
-    setCursorWorld(applyOrthoPolar(sn ? sn.point : raw, draftPoints[draftPoints.length - 1] ?? null, settings))
+    const rect = svgRef.current?.getBoundingClientRect()
+    if (rect) setCursorScreen({ x: e.clientX - rect.left, y: e.clientY - rect.top })
+    const nextW = applyOrthoPolar(sn ? sn.point : raw, draftPoints[draftPoints.length - 1] ?? null, settings)
+    setCursorWorld(nextW)
+    if (marquee) setMarquee({ ...marquee, b: raw })
+  }
+
+  const finishMarqueeSelect = () => {
+    if (!marquee) return
+    const { a, b } = marquee
+    const dx = Math.abs(b.x - a.x)
+    const dy = Math.abs(b.y - a.y)
+    setMarquee(null)
+    if (dx < 0.15 && dy < 0.15) return
+    const minX = Math.min(a.x, b.x), maxX = Math.max(a.x, b.x)
+    const minY = Math.min(a.y, b.y), maxY = Math.max(a.y, b.y)
+    const isWindow = b.x >= a.x // left->right = blue window (fully inside), right->left = green crossing (intersects)
+    const picked = doc.entities
+      .filter((ent) => {
+        const eb = entityBBox(ent)
+        return isWindow
+          ? eb.minX >= minX && eb.maxX <= maxX && eb.minY >= minY && eb.maxY <= maxY
+          : eb.maxX >= minX && eb.minX <= maxX && eb.maxY >= minY && eb.minY <= maxY
+      })
+      .map((ent) => ent.id)
+    setSelectedIds(new Set(picked))
+    if (picked.length) pushLog(`${isWindow ? 'WINDOW' : 'CROSSING'} select: ${picked.length} object(s).`)
   }
 
   const handleCanvasPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -815,8 +873,10 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
     }
     if (tool === 'select') {
       const hit = [...doc.entities].reverse().find((ent) => hitTestEntity(ent, pt, 12 / cam.scale))
-      if (!hit) setSelectedIds(new Set())
-      else if (e.shiftKey) setSelectedIds((prev) => { const s = new Set(prev); if (s.has(hit.id)) s.delete(hit.id); else s.add(hit.id); return s })
+      if (!hit) {
+        setSelectedIds(new Set())
+        setMarquee({ a: screenToWorld(e.clientX, e.clientY), b: screenToWorld(e.clientX, e.clientY) })
+      } else if (e.shiftKey) setSelectedIds((prev) => { const s = new Set(prev); if (s.has(hit.id)) s.delete(hit.id); else s.add(hit.id); return s })
       else setSelectedIds(new Set([hit.id]))
       return
     }
@@ -1094,7 +1154,41 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
             <div className="pointer-events-none absolute top-2 left-2.5 z-10 text-[10.5px] text-[#94a3b8]">
               [-][{doc.visualStyle === '2D Wireframe' ? 'Top' : '3D Iso'}][{doc.visualStyle}]
               {tool !== 'select' && <span className="ml-2 rounded bg-[#1d4ed8]/80 px-1.5 py-0.5 text-[9px] text-white">{tool.toUpperCase()}</span>}
+              {snap && snap.kind !== 'grid' && <span className="ml-2 rounded bg-[#052e16]/90 px-1.5 py-0.5 text-[8.5px] text-[#4ade80]">{snap.kind.toUpperCase()}</span>}
             </div>
+
+            {doc.entities.length === 0 && doc.visualStyle === '2D Wireframe' && (
+              <div className="absolute top-2.5 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border border-[#2d374c] bg-[#0e1420]/90 px-3 py-1 text-[10px] text-[#cbd5e1] shadow-lg">
+                <span>Blank canvas ready — start drawing:</span>
+                <button type="button" onClick={() => { setTool('line'); setLastTool('line'); setDraftPoints([]); pushLog('Command: LINE — click points (type length + Enter, Esc/Right-click to stop).') }} className="rounded bg-[#1d4ed8] px-2 py-0.5 text-white hover:bg-[#2563eb]">Line</button>
+                <button type="button" onClick={() => { setTool('rect'); setLastTool('rect'); setDraftPoints([]) }} className="rounded bg-[#1e293b] px-2 py-0.5 hover:bg-[#334155]">Rect</button>
+                <button type="button" onClick={() => { setTool('circle'); setLastTool('circle'); setDraftPoints([]) }} className="rounded bg-[#1e293b] px-2 py-0.5 hover:bg-[#334155]">Circle</button>
+                <button type="button" onClick={() => setShowDesignCenter(true)} className="text-[#93c5fd] hover:underline">Examples</button>
+              </div>
+            )}
+
+            {/* Dynamic Input HUD beside cursor while drafting */}
+            {cursorScreen && draftPoints.length > 0 && doc.visualStyle === '2D Wireframe' && (() => {
+              const p0 = draftPoints[draftPoints.length - 1]
+              const segLen = dist(p0, cursorWorld)
+              const deg = ((Math.atan2(cursorWorld.y - p0.y, cursorWorld.x - p0.x) * 180) / Math.PI + 360) % 360
+              const wBox = Math.abs(cursorWorld.x - draftPoints[0].x)
+              const hBox = Math.abs(cursorWorld.y - draftPoints[0].y)
+              const label =
+                tool === 'rect' || tool === 'revcloud'
+                  ? `W ${wBox.toFixed(2)} × H ${hBox.toFixed(2)} ${doc.units}`
+                  : tool === 'circle' || tool === 'polygon' || tool === 'arc'
+                    ? `R ${segLen.toFixed(2)} ${doc.units}`
+                    : `L ${segLen.toFixed(2)} ${doc.units}  ∠ ${deg.toFixed(1)}°`
+              return (
+                <div
+                  className="pointer-events-none absolute z-20 rounded border border-[#3b82f6]/80 bg-[#0b0f17]/95 px-2 py-0.5 font-mono text-[10px] text-[#93c5fd] shadow-lg"
+                  style={{ left: Math.min(cursorScreen.x + 16, 680), top: Math.max(28, cursorScreen.y - 24) }}
+                >
+                  {label}
+                </div>
+              )
+            })()}
 
             {/* ViewCube + Compact Navigation Bar */}
             <div className="absolute top-2.5 right-3 z-10 flex flex-col items-center gap-1 text-[9.5px] text-[#cbd5e1]">
@@ -1132,8 +1226,18 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
                 viewBox={`${vb.x} ${-vb.y - vb.h} ${vb.w} ${vb.h}`}
                 onPointerMove={handleCanvasPointerMove}
                 onPointerDown={handleCanvasPointerDown}
-                onPointerUp={() => { panDragRef.current = null; gripDragRef.current = null }}
-                onPointerLeave={() => { panDragRef.current = null; gripDragRef.current = null }}
+                onPointerUp={() => { panDragRef.current = null; gripDragRef.current = null; finishMarqueeSelect() }}
+                onPointerLeave={() => { panDragRef.current = null; gripDragRef.current = null; setCursorScreen(null) }}
+                onContextMenu={(e) => {
+                  e.preventDefault()
+                  if (draftPoints.length >= 2 && ['polyline', 'spline', 'measure_area'].includes(tool)) {
+                    finishMultiPoint()
+                  } else if (tool !== 'select') {
+                    setDraftPoints([])
+                    setTool('select')
+                    pushLog('Command ended.')
+                  }
+                }}
                 onDoubleClick={(e) => {
                   if (['polyline', 'spline', 'measure_area'].includes(tool)) return finishMultiPoint()
                   const pt = screenToWorld(e.clientX, e.clientY)
@@ -1189,10 +1293,10 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
                   {settings.grid && (
                     <g opacity={0.52}>
                       {Array.from({ length: Math.ceil(vb.w / 2) + 2 }, (_, i) => Math.floor(vb.x / 2) * 2 + i * 2).map((gx) => (
-                        <line key={`gx_${gx}`} x1={gx} y1={vb.y - 2} x2={gx} y2={vb.y + vb.h + 2} stroke={gx % 10 === 0 ? '#2a354a' : '#161e2b'} strokeWidth={gx % 10 === 0 ? 0.08 : 0.045} />
+                        <line key={`gx_${gx}`} x1={gx} y1={vb.y - 2} x2={gx} y2={vb.y + vb.h + 2} stroke={gx === 0 ? '#ef4444' : gx % 10 === 0 ? '#2a354a' : '#161e2b'} strokeWidth={gx === 0 ? 0.11 : gx % 10 === 0 ? 0.08 : 0.045} opacity={gx === 0 ? 0.5 : 1} />
                       ))}
                       {Array.from({ length: Math.ceil(vb.h / 2) + 2 }, (_, i) => Math.floor(vb.y / 2) * 2 + i * 2).map((gy) => (
-                        <line key={`gy_${gy}`} x1={vb.x - 2} y1={gy} x2={vb.x + vb.w + 2} y2={gy} stroke={gy % 10 === 0 ? '#2a354a' : '#161e2b'} strokeWidth={gy % 10 === 0 ? 0.08 : 0.045} />
+                        <line key={`gy_${gy}`} x1={vb.x - 2} y1={gy} x2={vb.x + vb.w + 2} y2={gy} stroke={gy === 0 ? '#4ade80' : gy % 10 === 0 ? '#2a354a' : '#161e2b'} strokeWidth={gy === 0 ? 0.11 : gy % 10 === 0 ? 0.08 : 0.045} opacity={gy === 0 ? 0.5 : 1} />
                       ))}
                     </g>
                   )}
@@ -1312,19 +1416,53 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
                     </g>
                   )}
 
-                  {draftPoints.length > 0 && (
-                    <g opacity={0.85}>
-                      {['line', 'leader', 'dimension', 'dim_aligned', 'dim_angular', 'measure_dist', 'move', 'copy', 'stretch', 'rotate', 'mirror', 'scale'].includes(tool) && (
-                        <line x1={draftPoints[0].x} y1={draftPoints[0].y} x2={cursorWorld.x} y2={cursorWorld.y} stroke="#38bdf8" strokeWidth={0.1} strokeDasharray="0.45 0.3" />
-                      )}
-                      {(tool === 'rect' || tool === 'revcloud') && (
-                        <rect x={Math.min(draftPoints[0].x, cursorWorld.x)} y={Math.min(draftPoints[0].y, cursorWorld.y)} width={Math.abs(cursorWorld.x - draftPoints[0].x)} height={Math.abs(cursorWorld.y - draftPoints[0].y)} fill="rgba(56,189,248,0.08)" stroke={tool === 'revcloud' ? '#4ade80' : '#38bdf8'} strokeWidth={0.1} />
-                      )}
-                      {(tool === 'circle' || tool === 'polygon' || tool === 'arc') && <circle cx={draftPoints[0].x} cy={draftPoints[0].y} r={Math.max(0.2, dist(draftPoints[0], cursorWorld))} fill="none" stroke="#38bdf8" strokeWidth={0.1} />}
-                    </g>
+                  {draftPoints.length > 0 && (() => {
+                    const pLast = draftPoints[draftPoints.length - 1]
+                    return (
+                      <g opacity={0.9}>
+                        {['line', 'leader', 'dimension', 'dim_aligned', 'measure_dist', 'move', 'copy', 'stretch', 'rotate', 'mirror', 'scale'].includes(tool) && (
+                          <line x1={pLast.x} y1={pLast.y} x2={cursorWorld.x} y2={cursorWorld.y} stroke="#38bdf8" strokeWidth={0.11} strokeDasharray="0.45 0.3" />
+                        )}
+                        {['polyline', 'spline', 'measure_area'].includes(tool) && (
+                          <path d={[...draftPoints, cursorWorld].map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ')} fill={tool === 'measure_area' ? 'rgba(56,189,248,0.12)' : 'none'} stroke="#38bdf8" strokeWidth={0.11} strokeDasharray="0.45 0.3" />
+                        )}
+                        {tool === 'dim_angular' && (
+                          <>
+                            <line x1={draftPoints[0].x} y1={draftPoints[0].y} x2={(draftPoints[1] ?? cursorWorld).x} y2={(draftPoints[1] ?? cursorWorld).y} stroke="#4ade80" strokeWidth={0.1} strokeDasharray="0.4 0.25" />
+                            {draftPoints[1] && <line x1={draftPoints[0].x} y1={draftPoints[0].y} x2={cursorWorld.x} y2={cursorWorld.y} stroke="#4ade80" strokeWidth={0.1} strokeDasharray="0.4 0.25" />}
+                          </>
+                        )}
+                        {(tool === 'rect' || tool === 'revcloud') && (
+                          <rect x={Math.min(draftPoints[0].x, cursorWorld.x)} y={Math.min(draftPoints[0].y, cursorWorld.y)} width={Math.abs(cursorWorld.x - draftPoints[0].x)} height={Math.abs(cursorWorld.y - draftPoints[0].y)} fill="rgba(56,189,248,0.08)" stroke={tool === 'revcloud' ? '#4ade80' : '#38bdf8'} strokeWidth={0.1} />
+                        )}
+                        {tool === 'ellipse' && (
+                          <ellipse cx={draftPoints[0].x} cy={draftPoints[0].y} rx={Math.max(0.2, Math.abs(cursorWorld.x - draftPoints[0].x))} ry={Math.max(0.2, Math.abs(cursorWorld.y - draftPoints[0].y))} fill="none" stroke="#38bdf8" strokeWidth={0.1} strokeDasharray="0.4 0.25" />
+                        )}
+                        {(tool === 'circle' || tool === 'polygon' || tool === 'arc') && <circle cx={draftPoints[0].x} cy={draftPoints[0].y} r={Math.max(0.2, dist(draftPoints[0], cursorWorld))} fill="none" stroke="#38bdf8" strokeWidth={0.1} />}
+                      </g>
+                    )
+                  })()}
+
+                  {marquee && (
+                    <rect
+                      x={Math.min(marquee.a.x, marquee.b.x)}
+                      y={Math.min(marquee.a.y, marquee.b.y)}
+                      width={Math.abs(marquee.b.x - marquee.a.x)}
+                      height={Math.abs(marquee.b.y - marquee.a.y)}
+                      fill={marquee.b.x >= marquee.a.x ? 'rgba(59,130,246,0.18)' : 'rgba(74,222,128,0.16)'}
+                      stroke={marquee.b.x >= marquee.a.x ? '#3b82f6' : '#4ade80'}
+                      strokeWidth={0.09}
+                      strokeDasharray={marquee.b.x >= marquee.a.x ? undefined : '0.45 0.25'}
+                    />
                   )}
 
-                  {snap && snap.kind !== 'grid' && <rect x={snap.point.x - 0.32} y={snap.point.y - 0.32} width={0.64} height={0.64} fill="none" stroke="#4ade80" strokeWidth={0.1} />}
+                  {snap && snap.kind !== 'grid' && (
+                    snap.kind === 'midpoint'
+                      ? <polygon points={`${snap.point.x},${snap.point.y + 0.36} ${snap.point.x - 0.34},${snap.point.y - 0.26} ${snap.point.x + 0.34},${snap.point.y - 0.26}`} fill="none" stroke="#4ade80" strokeWidth={0.1} />
+                      : snap.kind === 'center'
+                        ? <circle cx={snap.point.x} cy={snap.point.y} r={0.34} fill="none" stroke="#4ade80" strokeWidth={0.1} />
+                        : <rect x={snap.point.x - 0.32} y={snap.point.y - 0.32} width={0.64} height={0.64} fill="none" stroke="#4ade80" strokeWidth={0.1} />
+                  )}
                 </g>
               </svg>
             )}
@@ -1516,21 +1654,34 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
               {ic}
             </button>
           ))}
+          <select
+            value={doc.units}
+            onChange={(e) => { updateDoc((d) => ({ ...d, units: e.target.value as CadDocument['units'] })); pushLog(`Units → ${e.target.value}`) }}
+            className="rounded border border-[#2a3346] bg-[#131823] px-1 text-[9.5px] text-[#93c5fd]"
+            title="Drawing Units"
+          >
+            <option value="ft">ft</option>
+            <option value="m">m</option>
+            <option value="mm">mm</option>
+          </select>
           <select value={annoScale} onChange={(e) => setAnnoScale(e.target.value)} className="rounded border border-[#2a3346] bg-[#131823] px-1 text-[9.5px] text-white">
             {['1:1', '1:25', '1:50', '1:100'].map((sc) => <option key={sc}>{sc}</option>)}
           </select>
-          <select
-            value={workspaceMode}
-            onChange={(e) => {
-              const mode = e.target.value as 'Drafting & Annotation' | '3D Modeling'
-              setWorkspaceMode(mode)
-              handleSetVisualStyle(mode === '3D Modeling' ? 'Shaded with Edges' : '2D Wireframe')
-            }}
-            className="hidden h-5 min-w-[144px] shrink-0 whitespace-nowrap rounded border border-[#2a3346] bg-[#131823] px-1.5 pr-4 text-[9.5px] leading-none text-[#e2e8f0] sm:block"
-          >
-            <option value="Drafting & Annotation">Drafting &amp; Annotation</option>
-            <option value="3D Modeling">3D Modeling</option>
-          </select>
+          <div className="relative hidden items-center sm:flex">
+            <select
+              value={workspaceMode}
+              onChange={(e) => {
+                const mode = e.target.value as 'Drafting & Annotation' | '3D Modeling'
+                setWorkspaceMode(mode)
+                handleSetVisualStyle(mode === '3D Modeling' ? 'Shaded with Edges' : '2D Wireframe')
+              }}
+              className="h-5 appearance-none whitespace-nowrap rounded border border-[#2a3346] bg-[#131823] pl-2 pr-5 text-[9.5px] leading-none text-[#e2e8f0]"
+            >
+              <option value="Drafting & Annotation">Drafting &amp; Annotation</option>
+              <option value="3D Modeling">3D Modeling</option>
+            </select>
+            <span className="pointer-events-none absolute right-1.5 text-[8px] text-[#94a3b8]">▾</span>
+          </div>
         </div>
       </footer>
     </div>
