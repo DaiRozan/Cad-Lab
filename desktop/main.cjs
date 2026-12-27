@@ -1,8 +1,10 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu } = require('electron')
+const { app, BrowserWindow, dialog, ipcMain, Menu, shell } = require('electron')
 const fs = require('node:fs')
 const path = require('node:path')
+const { checkForUpdate, downloadAndLaunchInstaller, isAllowedUrl } = require('./updater.cjs')
 
 let mainWin = null
+let cachedUpdate = null
 
 function findNativeBinary(relPath) {
   const candidates = [
@@ -20,7 +22,7 @@ function createWindow() {
     minWidth: 1024,
     minHeight: 680,
     backgroundColor: '#0e1117',
-    title: 'Cad-Lab Pro 2026',
+    title: 'Cad-Lab 2026',
     frame: false,
     autoHideMenuBar: true,
     webPreferences: {
@@ -113,9 +115,43 @@ ipcMain.handle('cad:print-pdf', async (_ev, opts = {}) => {
 ipcMain.handle('cad:native-info', async () => {
   return {
     platform: process.platform,
+    version: app.getVersion(),
     rustParser: Boolean(findNativeBinary('native/cad_fast_rs/target/release/cad_fast_rs.exe')),
     cppSidecar: Boolean(findNativeBinary('native/cad_sidecar_cpp/cad_sidecar.exe')),
   }
+})
+
+ipcMain.handle('update:get-version', () => app.getVersion())
+
+ipcMain.handle('update:check', async () => {
+  try {
+    const info = await checkForUpdate(app.getVersion())
+    cachedUpdate = info
+    return { ok: true, ...info }
+  } catch (err) {
+    return { ok: false, currentVersion: app.getVersion(), error: err instanceof Error ? err.message : 'Update check failed' }
+  }
+})
+
+ipcMain.handle('update:download-install', async () => {
+  try {
+    const info = cachedUpdate || (await checkForUpdate(app.getVersion()))
+    if (!info.hasUpdate) return { ok: false, error: 'Already on the latest version.' }
+    return await downloadAndLaunchInstaller({
+      info,
+      tempDir: app.getPath('temp'),
+      onProgress: (p) => mainWin?.webContents.send('update:progress', p),
+      onQuit: () => app.quit(),
+    })
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Update install failed' }
+  }
+})
+
+ipcMain.handle('update:open-release', async (_ev, rawUrl) => {
+  const target = typeof rawUrl === 'string' && isAllowedUrl(rawUrl) ? rawUrl : 'https://github.com/Niss54/Cad-Lab/releases'
+  await shell.openExternal(target)
+  return { ok: true }
 })
 
 ipcMain.handle('win:minimize', () => {

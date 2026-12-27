@@ -37,6 +37,7 @@ import {
 } from './geometry'
 import LeftToolPalettes, { type HatchSwatch } from './LeftToolPalettes'
 import RightDockPanels from './RightDockPanels'
+import UpdateButton, { type UpdateInfo, type UpdateProgress } from './UpdateButton'
 import {
   PAPER_SIZES_MM,
   type CadDocument,
@@ -59,7 +60,11 @@ declare global {
       openFile: () => Promise<{ path: string; name: string; content: string } | null>
       saveFile: (opts: { path?: string | null; defaultName: string; content: string; filters?: { name: string; extensions: string[] }[] }) => Promise<{ path: string; name: string } | null>
       printToPdf: (opts: { paperSize: string; landscape: boolean; defaultName: string }) => Promise<{ path: string } | null>
-      nativeInfo: () => Promise<{ rustParser: boolean; cppSidecar: boolean; platform: string }>
+      nativeInfo: () => Promise<{ rustParser: boolean; cppSidecar: boolean; platform: string; version?: string }>
+      checkUpdate?: () => Promise<UpdateInfo>
+      downloadAndInstallUpdate?: () => Promise<{ ok: boolean; path?: string; verified?: boolean; error?: string }>
+      openReleasePage?: (url: string) => Promise<{ ok: boolean }>
+      onUpdateProgress?: (cb: (data: UpdateProgress) => void) => () => void
       minimize?: () => Promise<void>
       maximize?: () => Promise<boolean>
       close?: () => Promise<void>
@@ -945,6 +950,7 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
         </form>
 
         <div className="flex items-center gap-2" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
+          <UpdateButton desktop={desktop} />
           <div className="flex items-center gap-1.5 rounded-full bg-[#151a24] py-0.5 pl-0.5 pr-2.5 text-[11px] text-[#e2e8f0]">
             <span className="grid h-5 w-5 place-items-center rounded-full bg-[#0284c7] text-[10px] font-bold text-white">N</span>
             <span>Niss54</span>

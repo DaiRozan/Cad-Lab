@@ -9,7 +9,7 @@
 
 $ErrorActionPreference = 'Stop'
 $Repo = 'Niss54/Cad-Lab'
-$Version = '6.0.0'
+$Version = '6.1.0'
 $AssetName = "Cad-Lab.2026.Setup.$Version.exe"
 $LocalBuiltName = "Cad-Lab 2026 Setup $Version.exe"
 $ReleaseUrl = "https://github.com/$Repo/releases/download/v$Version/$AssetName"
