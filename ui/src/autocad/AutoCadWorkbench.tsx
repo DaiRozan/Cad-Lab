@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { aiEditCadElement, aiGenerateCadEntities, getPreset, isAiReady, loadAiConfig, type AiConfig } from '../ai/aiProviders'
+import AiSettingsModal from '../ai/AiSettingsModal'
 import { blockArcPath, getBlockDef } from './blocks'
 import { DesignCenterDialog, DimensionStyleDialog, HatchGradientDialog, InsertBlockDialog } from './CadDialogs'
 import CadViewport3D from './CadViewport3D'
 import { COMMAND_ALIASES, COMMAND_HELP, parseCoordInput } from './commands'
 import { exportDocToDxf, exportDocToSvg, importDxfText } from './dxfIO'
+import { formatSavedTime, loadAutosaveDesktop, loadAutosaveSync, saveAutosave } from './localPersistence'
 import {
   applyOrthoPolar,
   auditDrawing,
@@ -97,9 +100,23 @@ const RIBBON_TABS: RibbonTab[] = [
 export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, isDesktop }: Props) {
   const desktop = isDesktop ?? Boolean(window.cadDesktop?.isDesktop)
 
-  const [docs, setDocs] = useState<CadDocument[]>(() => [createDocument('Drawing1', false)])
-  const [activeDocId, setActiveDocId] = useState<string>(() => docs[0]?.id ?? '')
+  const initialSave = useMemo(() => loadAutosaveSync(), [])
+  const [docs, setDocs] = useState<CadDocument[]>(() => initialSave?.docs ?? [createDocument('Drawing1', false)])
+  const [activeDocId, setActiveDocId] = useState<string>(() => {
+    const list = initialSave?.docs
+    if (list?.length && initialSave?.activeDocId && list.some((d) => d.id === initialSave.activeDocId)) return initialSave.activeDocId
+    return list?.[0]?.id ?? ''
+  })
   const doc = useMemo(() => docs.find((d) => d.id === activeDocId) ?? docs[0], [docs, activeDocId])
+  const [savedAt, setSavedAt] = useState<string | null>(() => initialSave?.savedAt ?? null)
+  const [aiCfg, setAiCfg] = useState<AiConfig>(() => loadAiConfig())
+  const [showAiModal, setShowAiModal] = useState(false)
+  const [inlineBusy, setInlineBusy] = useState(false)
+  const [inlineErr, setInlineErr] = useState<string | null>(null)
+  const docsRef = useRef(docs)
+  const activeIdRef = useRef(activeDocId)
+  docsRef.current = docs
+  activeIdRef.current = activeDocId
 
   const [ribbonTab, setRibbonTab] = useState<RibbonTab>('Home')
   const [showLeftPalette, setShowLeftPalette] = useState(true)
@@ -155,10 +172,17 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
   const logEndRef = useRef<HTMLDivElement | null>(null)
 
   const [cmdInput, setCmdInput] = useState('')
-  const [cmdLog, setCmdLog] = useState<string[]>([
-    'Cad-Lab 2026 ready · Blank canvas (Drawing1). Pick Line (L), Rect (REC), Circle (C), or drag box to select.',
-    'Tip: Chain lines continuously · type exact length (e.g. 12) + Enter · C closes · Right-click or Esc ends · Example plans: Design Ctr → Templates.',
-  ])
+  const [cmdLog, setCmdLog] = useState<string[]>(() =>
+    initialSave
+      ? [
+          `Restored ${initialSave.docs.length} drawing(s) from local autosave (${formatSavedTime(initialSave.savedAt)}).`,
+          'Double-click any element to edit by AI prompt · Configure keys via "AI Key" top-right.',
+        ]
+      : [
+          'Cad-Lab 2026 ready · Blank canvas (Drawing1). Pick Line (L), Rect (REC), Circle (C), or drag box to select.',
+          'All designs auto-save locally · Double-click any element to edit by AI prompt · Connect API keys via "AI Key".',
+        ],
+  )
   const [inlineEdit, setInlineEdit] = useState<{ id: string; text: string; x: number; y: number } | null>(null)
   const [nativeCaps, setNativeCaps] = useState<{ rustParser: boolean; cppSidecar: boolean } | null>(null)
 
@@ -405,8 +429,67 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
     commitEntities(next, `EXPLODE → ${count} segment(s).`)
   }, [selectedIds, doc.entities, commitEntities, pushLog])
 
+  useEffect(() => {
+    const syncAi = () => setAiCfg(loadAiConfig())
+    window.addEventListener('cadlab-ai-config-changed', syncAi)
+    return () => window.removeEventListener('cadlab-ai-config-changed', syncAi)
+  }, [])
+
+  // Restore Electron desktop disk autosave if newer than localStorage
+  useEffect(() => {
+    if (!desktop) return
+    let cancelled = false
+    void loadAutosaveDesktop().then((disk) => {
+      if (cancelled || !disk?.docs?.length) return
+      const localTime = savedAt ? Date.parse(savedAt) : 0
+      const diskTime = disk.savedAt ? Date.parse(disk.savedAt) : 0
+      if (diskTime > localTime) {
+        setDocs(disk.docs)
+        setActiveDocId(disk.activeDocId)
+        setSavedAt(disk.savedAt)
+        pushLog(`Restored ${disk.docs.length} drawing(s) from desktop autosave (${formatSavedTime(disk.savedAt)}).`)
+      }
+    })
+    return () => { cancelled = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [desktop])
+
+  // Debounced local autosave on every change + immediate flush on tab close / hide
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const ts = saveAutosave(docs, activeDocId)
+      setSavedAt(ts)
+    }, 350)
+    return () => window.clearTimeout(timer)
+  }, [docs, activeDocId])
+
+  useEffect(() => {
+    const flush = () => {
+      saveAutosave(docsRef.current, activeIdRef.current)
+    }
+    const onVis = () => { if (document.visibilityState === 'hidden') flush() }
+    window.addEventListener('beforeunload', flush)
+    document.addEventListener('visibilitychange', onVis)
+    return () => {
+      window.removeEventListener('beforeunload', flush)
+      document.removeEventListener('visibilitychange', onVis)
+    }
+  }, [])
+
   const applyAiPrompt = useCallback(
-    (prompt: string) => {
+    async (prompt: string) => {
+      if (isAiReady(aiCfg)) {
+        const preset = getPreset(aiCfg.provider)
+        pushLog(`AI (${preset.name} · ${aiCfg.model}) generating: "${prompt}"…`)
+        try {
+          const { entities, summary } = await aiGenerateCadEntities(aiCfg, prompt, doc.units)
+          commitEntities(entities, `AI (${aiCfg.model}): ${summary} (${entities.length} entities).`)
+          setTimeout(handleZoomExtents, 40)
+          return
+        } catch (err) {
+          pushLog(`AI generation error: ${err instanceof Error ? err.message : 'failed'}. Falling back to local template.`)
+        }
+      }
       const txt = prompt.toLowerCase()
       const m = txt.match(/(\d+(?:\.\d+)?)\s*(?:ft|'|m)?\s*[x×by]+\s*(\d+(?:\.\d+)?)/)
       const bhkM = txt.match(/(\d)\s*bhk/)
@@ -414,10 +497,38 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
       const d = m ? Math.max(16, Math.min(60, Number(m[2]))) : 20
       const bhk = bhkM ? Math.max(1, Math.min(5, Number(bhkM[1]))) : 2
       const generated = buildStarterFloorPlan(w, d, bhk)
-      commitEntities(generated, `AI generated ${bhk}BHK plan (${w}'-0" × ${d}'-0", ${generated.length} entities).`)
+      commitEntities(generated, `Local template: ${bhk}BHK plan (${w}'-0" × ${d}'-0", ${generated.length} entities). Add "AI Key" for custom AI generation.`)
       setTimeout(handleZoomExtents, 30)
     },
-    [commitEntities, handleZoomExtents],
+    [aiCfg, doc.units, commitEntities, handleZoomExtents, pushLog],
+  )
+
+  const handleInlineAiSubmit = useCallback(
+    async (entityId: string, prompt: string) => {
+      const target = doc.entities.find((e) => e.id === entityId)
+      const clean = prompt.trim()
+      if (!target || !clean) return
+      setInlineBusy(true)
+      setInlineErr(null)
+      try {
+        const res = await aiEditCadElement(aiCfg, target, clean, doc.units)
+        if (res.delete) {
+          commitEntities(doc.entities.filter((e) => e.id !== entityId), `${res.viaAi ? `AI (${aiCfg.model})` : 'Local'}: ${res.summary}`)
+          setSelectedIds(new Set())
+        } else {
+          commitEntities(
+            doc.entities.map((e) => (e.id === entityId ? { ...e, ...res.patch } : e)),
+            `${res.viaAi ? `AI (${aiCfg.model})` : 'Local'}: ${res.summary}`,
+          )
+        }
+        setInlineEdit(null)
+      } catch (err) {
+        setInlineErr(err instanceof Error ? err.message : 'AI edit failed')
+      } finally {
+        setInlineBusy(false)
+      }
+    },
+    [aiCfg, doc.entities, doc.units, commitEntities],
   )
 
   const handlePickHatch = useCallback(
@@ -950,6 +1061,19 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
         </form>
 
         <div className="flex items-center gap-2" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
+          <button
+            type="button"
+            onClick={() => setShowAiModal(true)}
+            title={isAiReady(aiCfg) ? `AI Connected: ${getPreset(aiCfg.provider).name} (${aiCfg.model})` : 'Configure AI API Key (OpenRouter, OpenAI, Gemini, Groq, NVIDIA, Ollama)'}
+            className={`flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10.5px] font-medium transition ${
+              isAiReady(aiCfg)
+                ? 'border-[#14532d] bg-[#052e16]/70 text-[#86efac] hover:border-[#22c55e]'
+                : 'border-[#713f12] bg-[#2a1f0b]/80 text-[#fde047] hover:border-[#eab308]'
+            }`}
+          >
+            <span className={`h-1.5 w-1.5 rounded-full ${isAiReady(aiCfg) ? 'bg-[#4ade80]' : 'bg-[#facc15]'}`} />
+            <span>{isAiReady(aiCfg) ? getPreset(aiCfg.provider).name.replace('Google ', '').replace(' NIM', '') : 'AI Key'}</span>
+          </button>
           <UpdateButton desktop={desktop} />
           <div className="flex items-center gap-1.5 rounded-full bg-[#151a24] py-0.5 pl-0.5 pr-2.5 text-[11px] text-[#e2e8f0]">
             <span className="grid h-5 w-5 place-items-center rounded-full bg-[#0284c7] text-[10px] font-bold text-white">N</span>
@@ -1250,7 +1374,8 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
                   const hit = [...doc.entities].reverse().find((ent) => hitTestEntity(ent, pt, 14 / cam.scale))
                   if (hit) {
                     setSelectedIds(new Set([hit.id]))
-                    setInlineEdit({ id: hit.id, text: hit.type === 'text' ? hit.text ?? '' : hit.label ?? '', x: e.clientX, y: e.clientY })
+                    setInlineErr(null)
+                    setInlineEdit({ id: hit.id, text: '', x: e.clientX, y: e.clientY })
                   }
                 }}
                 onWheel={(e) => {
@@ -1480,18 +1605,90 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
             )}
             </div>
 
-            {inlineEdit && (
-              <div className="fixed z-40 w-60 rounded border border-[#3b82f6] bg-[#141923]/95 p-2 text-xs shadow-2xl" style={{ left: Math.min(inlineEdit.x, window.innerWidth - 260), top: Math.min(inlineEdit.y, window.innerHeight - 100) }}>
-                <form onSubmit={(ev) => {
-                  ev.preventDefault()
-                  commitEntities(doc.entities.map((e) => e.id === inlineEdit.id ? (e.type === 'text' ? { ...e, text: inlineEdit.text, label: inlineEdit.text } : { ...e, label: inlineEdit.text }) : e), `Updated → "${inlineEdit.text}"`)
-                  setInlineEdit(null)
-                }} className="flex gap-1">
-                  <input autoFocus value={inlineEdit.text} onChange={(ev) => setInlineEdit({ ...inlineEdit, text: ev.target.value })} className="flex-1 rounded border border-[#323c52] bg-[#0b0e14] px-2 py-1 text-white outline-none" />
-                  <button type="submit" className="rounded bg-[#2563eb] px-2 text-white">OK</button>
-                </form>
-              </div>
-            )}
+            {inlineEdit && (() => {
+              const target = doc.entities.find((ent) => ent.id === inlineEdit.id)
+              const aiOn = isAiReady(aiCfg)
+              const quick = target?.type === 'rect'
+                ? ['wider 4', 'brick hatch', 'color #ef4444', 'double', 'delete']
+                : target?.type === 'circle'
+                  ? ['radius 5', 'color #38bdf8', 'double', 'delete']
+                  : target?.type === 'text'
+                    ? ['rename Living Room', 'color #fde047', 'delete']
+                    : ['move right 2', 'color #38bdf8', 'delete']
+              return (
+                <div
+                  className="fixed z-40 w-80 rounded-xl border border-[#3b82f6]/80 bg-[#121722]/96 p-3 text-xs shadow-2xl backdrop-blur-md"
+                  style={{ left: Math.min(Math.max(12, inlineEdit.x), window.innerWidth - 336), top: Math.min(Math.max(44, inlineEdit.y), window.innerHeight - 190) }}
+                >
+                  <div className="mb-1.5 flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="truncate font-semibold text-white">
+                        Edit {target?.label || target?.type.toUpperCase() || 'Element'}
+                      </div>
+                      <div className="truncate text-[10px] text-[#94a3b8]">
+                        {target ? `${target.type.toUpperCase()} · layer=${target.layerId}${target.type === 'rect' ? ` · ${(target.w ?? 0).toFixed(1)}×${(target.h ?? 0).toFixed(1)} ${doc.units}` : target.type === 'circle' ? ` · r=${(target.r ?? 0).toFixed(1)} ${doc.units}` : ''}` : ''}
+                      </div>
+                    </div>
+                    <button type="button" onClick={() => setInlineEdit(null)} className="rounded px-1 text-[#8892a6] hover:bg-[#1e2636] hover:text-white">×</button>
+                  </div>
+
+                  <div className="mb-2 flex items-center justify-between text-[9.5px]">
+                    <span className={aiOn ? 'text-[#86efac]' : 'text-[#fde047]'}>
+                      {aiOn ? `● ${getPreset(aiCfg.provider).name} · ${aiCfg.model}` : '○ No API key — local rule mode'}
+                    </span>
+                    <button type="button" onClick={() => setShowAiModal(true)} className="text-[#93c5fd] hover:underline">
+                      {aiOn ? 'Change' : 'Connect AI'}
+                    </button>
+                  </div>
+
+                  <form
+                    onSubmit={(ev) => {
+                      ev.preventDefault()
+                      void handleInlineAiSubmit(inlineEdit.id, inlineEdit.text)
+                    }}
+                    className="flex gap-1.5"
+                  >
+                    <input
+                      autoFocus
+                      disabled={inlineBusy}
+                      value={inlineEdit.text}
+                      onChange={(ev) => setInlineEdit({ ...inlineEdit, text: ev.target.value })}
+                      placeholder={target?.type === 'text' ? 'rename Kitchen, color #fde047…' : 'make width 12, brick hatch, red…'}
+                      className="min-w-0 flex-1 rounded-lg border border-[#323c52] bg-[#090d14] px-2.5 py-1.5 text-[11px] text-white outline-none focus:border-[#3b82f6] disabled:opacity-60"
+                    />
+                    <button
+                      type="submit"
+                      disabled={inlineBusy || !inlineEdit.text.trim()}
+                      className="rounded-lg bg-[#2563eb] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#1d4ed8] disabled:opacity-50"
+                    >
+                      {inlineBusy ? '…' : 'Apply'}
+                    </button>
+                  </form>
+
+                  {inlineErr && (
+                    <div className="mt-1.5 rounded border border-[#7f1d1d] bg-[#2a1215] px-2 py-1 text-[10px] text-[#fca5a5]">
+                      {inlineErr}
+                    </div>
+                  )}
+
+                  <div className="mt-2 flex flex-wrap gap-1">
+                    {quick.map((q) => (
+                      <button
+                        key={q}
+                        type="button"
+                        disabled={inlineBusy}
+                        onClick={() => void handleInlineAiSubmit(inlineEdit.id, q)}
+                        className="rounded-full border border-[#2d374c] bg-[#1a2232] px-2 py-0.5 text-[9.5px] text-[#cbd5e1] hover:border-[#3b82f6] hover:text-white"
+                      >
+                        {q}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )
+            })()}
+
+            {showAiModal && <AiSettingsModal onClose={() => setShowAiModal(false)} onSaved={(c) => { setAiCfg(c); pushLog(`AI configured: ${getPreset(c.provider).name} (${c.model}) — stored locally.`) }} />}
 
             {showPlotModal && (
               <div className="fixed inset-0 z-50 grid place-items-center bg-black/75 p-6" onClick={() => setShowPlotModal(false)}>
@@ -1652,7 +1849,13 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
 
       {/* Bottom Status Bar matching screenshot */}
       <footer className="flex h-6 shrink-0 items-center justify-between border-t border-[#252c3b] bg-[#0b0e14] px-2.5 text-[10px]">
-        <span className="num text-[#cbd5e1]">{cursorWorld.x.toFixed(4)}, {cursorWorld.y.toFixed(4)}, 0.0000</span>
+        <div className="flex items-center gap-3">
+          <span className="num text-[#cbd5e1]">{cursorWorld.x.toFixed(4)}, {cursorWorld.y.toFixed(4)}, 0.0000</span>
+          <span className="hidden items-center gap-1 text-[9.5px] text-[#86efac] md:flex" title="Automatically saved locally on this device">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#4ade80]" />
+            Saved locally{savedAt ? ` · ${formatSavedTime(savedAt)}` : ''}
+          </span>
+        </div>
         <div className="flex items-center gap-1.5">
           <span className="rounded bg-[#1b2230] px-1.5 py-0.5 font-medium text-[#93c5fd]">{doc.layout.toUpperCase()}</span>
           {([['grid', '⊞', 'Grid'], ['snap', '⋮', 'Snap'], ['ortho', '∟', 'Ortho F8'], ['polar', '∠', 'Polar'], ['osnap', '⌖', 'Osnap F3'], ['lwDisplay', '≡', 'Lineweight']] as [keyof DraftingSettings, string, string][]).map(([k, ic, label]) => (

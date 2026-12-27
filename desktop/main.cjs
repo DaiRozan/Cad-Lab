@@ -1,5 +1,7 @@
 const { app, BrowserWindow, dialog, ipcMain, Menu, shell } = require('electron')
 const fs = require('node:fs')
+const http = require('node:http')
+const https = require('node:https')
 const path = require('node:path')
 const { checkForUpdate, downloadAndLaunchInstaller, isAllowedUrl } = require('./updater.cjs')
 
@@ -152,6 +154,64 @@ ipcMain.handle('update:open-release', async (_ev, rawUrl) => {
   const target = typeof rawUrl === 'string' && isAllowedUrl(rawUrl) ? rawUrl : 'https://github.com/Niss54/Cad-Lab/releases'
   await shell.openExternal(target)
   return { ok: true }
+})
+
+// Local disk autosave (atomic write via .tmp + rename inside OS userData folder)
+const autosavePath = () => path.join(app.getPath('userData'), 'autosave.json')
+
+ipcMain.handle('cad:autosave-load', async () => {
+  try {
+    const fp = autosavePath()
+    if (!fs.existsSync(fp)) return null
+    return await fs.promises.readFile(fp, 'utf8')
+  } catch {
+    return null
+  }
+})
+
+ipcMain.handle('cad:autosave-save', async (_ev, content) => {
+  try {
+    const fp = autosavePath()
+    const tmp = `${fp}.tmp`
+    await fs.promises.mkdir(path.dirname(fp), { recursive: true })
+    await fs.promises.writeFile(tmp, String(content || ''), 'utf8')
+    await fs.promises.rename(tmp, fp)
+    return { ok: true }
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'autosave write failed' }
+  }
+})
+
+// Desktop HTTP/HTTPS proxy for user-configured AI provider API keys (avoids file:// CORS issues)
+ipcMain.handle('ai:request', async (_ev, opts = {}) => {
+  return new Promise((resolve) => {
+    try {
+      const target = new URL(String(opts.url || ''))
+      if (target.protocol !== 'https:' && target.protocol !== 'http:') {
+        return resolve({ ok: false, status: 0, text: '', error: 'Only http/https URLs are supported.' })
+      }
+      const mod = target.protocol === 'https:' ? https : http
+      const bodyStr = opts.body ? String(opts.body) : null
+      const headers = { ...(opts.headers || {}) }
+      if (bodyStr && !headers['Content-Length']) headers['Content-Length'] = Buffer.byteLength(bodyStr)
+      const req = mod.request(
+        target,
+        { method: opts.method || 'POST', headers, family: 4, timeout: 45000 },
+        (res) => {
+          let text = ''
+          res.setEncoding('utf8')
+          res.on('data', (chunk) => { text += chunk })
+          res.on('end', () => resolve({ ok: res.statusCode >= 200 && res.statusCode < 300, status: res.statusCode || 0, text }))
+        },
+      )
+      req.on('timeout', () => { req.destroy(); resolve({ ok: false, status: 0, text: '', error: 'AI request timed out (45s).' }) })
+      req.on('error', (err) => resolve({ ok: false, status: 0, text: '', error: err.message }))
+      if (bodyStr) req.write(bodyStr)
+      req.end()
+    } catch (err) {
+      resolve({ ok: false, status: 0, text: '', error: err instanceof Error ? err.message : 'Invalid AI request' })
+    }
+  })
 })
 
 ipcMain.handle('win:minimize', () => {

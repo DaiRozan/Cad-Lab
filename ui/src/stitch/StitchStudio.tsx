@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { callAiChat, getPreset, isAiReady, loadAiConfig, type AiConfig } from '../ai/aiProviders'
+import AiSettingsModal from '../ai/AiSettingsModal'
 import FloorPlan3D from './FloorPlan3D'
 import {
   applyGlobalChat,
@@ -25,6 +27,19 @@ const DEFAULT_CHAT_WIDTH = 348
 const MIN_CHAT_WIDTH = 240
 const MAX_CHAT_ABS = 680
 const CHAT_WIDTH_KEY = 'cadlab_chat_width'
+const STUDIO_AUTOSAVE_KEY = 'cadlab_studio_autosave_v1'
+
+function loadStudioSave(): { model: FloorPlanModel; messages: ChatMsg[]; savedAt: string } | null {
+  try {
+    const raw = window.localStorage.getItem(STUDIO_AUTOSAVE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as { model?: FloorPlanModel; messages?: ChatMsg[]; savedAt?: string }
+    if (!parsed.model?.elements?.length) return null
+    return { model: parsed.model, messages: Array.isArray(parsed.messages) ? parsed.messages : [], savedAt: parsed.savedAt || '' }
+  } catch {
+    return null
+  }
+}
 
 function loadChatWidth(): number {
   try {
@@ -54,9 +69,13 @@ function RichText({ text }: { text: string }) {
 }
 
 export default function StitchStudio({ initialPrompt, onBackHome }: Props) {
+  const restored = useMemo(() => (initialPrompt ? null : loadStudioSave()), [initialPrompt])
   const [model, setModel] = useState<FloorPlanModel>(() =>
-    buildFloorPlan(initialPrompt || 'Design a 3BHK house 15m x 11m with modern kitchen'),
+    restored?.model ?? buildFloorPlan(initialPrompt || 'Design a 3BHK house 15m x 11m with modern kitchen'),
   )
+  const [aiCfg, setAiCfg] = useState<AiConfig>(() => loadAiConfig())
+  const [showAiModal, setShowAiModal] = useState(false)
+  const [inlineBusy, setInlineBusy] = useState(false)
   const [canvasMode, setCanvasMode] = useState<'2d' | '3d'>('2d')
   const [history, setHistory] = useState<FloorPlanModel[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -64,6 +83,7 @@ export default function StitchStudio({ initialPrompt, onBackHome }: Props) {
   const [inlineInput, setInlineInput] = useState('')
   const [chatInput, setChatInput] = useState('')
   const [messages, setMessages] = useState<ChatMsg[]>(() => {
+    if (restored?.messages?.length) return restored.messages
     const start = buildFloorPlan(initialPrompt || 'Design a 3BHK house 15m x 11m with modern kitchen')
     return [
       {
@@ -194,10 +214,59 @@ export default function StitchStudio({ initialPrompt, onBackHome }: Props) {
     commitModel(next, reply, txt, next !== model ? next.planSteps : undefined)
   }
 
-  const handleInlineSubmit = (instruction: string) => {
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      try {
+        window.localStorage.setItem(STUDIO_AUTOSAVE_KEY, JSON.stringify({ model, messages: messages.slice(-40), savedAt: new Date().toISOString() }))
+      } catch {}
+    }, 300)
+    return () => window.clearTimeout(t)
+  }, [model, messages])
+
+  useEffect(() => {
+    const sync = () => setAiCfg(loadAiConfig())
+    window.addEventListener('cadlab-ai-config-changed', sync)
+    return () => window.removeEventListener('cadlab-ai-config-changed', sync)
+  }, [])
+
+  const handleInlineSubmit = async (instruction: string) => {
     if (!selectedEl || !instruction.trim()) return
+    if (isAiReady(aiCfg)) {
+      setInlineBusy(true)
+      try {
+        const sys = `You edit one architectural floor-plan element (mm units). Return ONLY JSON: {"delete":false,"summary":"short note","patch":{"label":"...","x":0,"y":0,"w":3000,"h":3000}} with only changed keys. If user asks to delete/remove, return {"delete":true,"summary":"Deleted"}.`
+        const { content } = await callAiChat(aiCfg, sys, `Element: ${JSON.stringify(selectedEl)}\nRequest: ${instruction}`, 260)
+        const m = content.match(/\{[\s\S]*\}/)
+        if (!m) throw new Error('Model returned non-JSON.')
+        const parsed = JSON.parse(m[0]) as { delete?: boolean; summary?: string; patch?: Partial<PlanElement> }
+        if (parsed.delete) {
+          const next = { ...model, elements: model.elements.filter((e) => e.id !== selectedEl.id) }
+          commitModel(next, `**${selectedEl.label}** (AI · ${aiCfg.model}): ${parsed.summary || 'Deleted element'}`, `@${selectedEl.label}: ${instruction}`)
+          setInlinePos(null); setSelectedId(null); setInlineInput('')
+          return
+        }
+        const p = parsed.patch || {}
+        const nextEl: PlanElement = {
+          ...selectedEl,
+          ...(typeof p.label === 'string' ? { label: p.label.slice(0, 60) } : {}),
+          ...(typeof p.x === 'number' && Number.isFinite(p.x) ? { x: Math.max(-5000, Math.min(50000, p.x)) } : {}),
+          ...(typeof p.y === 'number' && Number.isFinite(p.y) ? { y: Math.max(-5000, Math.min(50000, p.y)) } : {}),
+          ...(typeof p.w === 'number' && Number.isFinite(p.w) ? { w: Math.max(200, Math.min(30000, p.w)) } : {}),
+          ...(typeof p.h === 'number' && Number.isFinite(p.h) ? { h: Math.max(200, Math.min(30000, p.h)) } : {}),
+        }
+        const next = { ...model, elements: model.elements.map((e) => (e.id === selectedEl.id ? nextEl : e)) }
+        commitModel(next, `**${selectedEl.label}** (AI · ${aiCfg.model}): ${parsed.summary || 'Applied edit'}`, `@${selectedEl.label}: ${instruction}`)
+        setInlineInput('')
+        return
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'AI error'
+        setMessages((prev) => [...prev, { role: 'assistant', text: `AI edit error (${msg}) — used local fallback.` }])
+      } finally {
+        setInlineBusy(false)
+      }
+    }
     const { next, reply } = applyInlineEdit(model, selectedEl.id, instruction)
-    commitModel(next, `**${selectedEl.label}:** ${reply}`, `@${selectedEl.label}: ${instruction}`)
+    commitModel(next, `**${selectedEl.label}** (local): ${reply}`, `@${selectedEl.label}: ${instruction}`)
     setInlineInput('')
     if (/\b(delete|remove)\b/i.test(instruction)) {
       setInlinePos(null)
@@ -234,6 +303,7 @@ export default function StitchStudio({ initialPrompt, onBackHome }: Props) {
       ref={splitRef}
       className={`flex h-full min-h-0 flex-col bg-[#111216] text-[#f1f3f4] lg:flex-row ${draggingSplit ? 'cursor-col-resize select-none' : ''}`}
     >
+      {showAiModal && <AiSettingsModal onClose={() => setShowAiModal(false)} onSaved={setAiCfg} />}
       {/* Left / Main Interactive Canvas (2D SVG or Live 3D Dollhouse) */}
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
         {/* Minimal Toolbar */}
@@ -274,6 +344,17 @@ export default function StitchStudio({ initialPrompt, onBackHome }: Props) {
                 3D
               </button>
             </div>
+            <button
+              type="button"
+              onClick={() => setShowAiModal(true)}
+              className={`rounded-full border px-3 py-1 text-[11px] font-medium transition ${
+                isAiReady(aiCfg)
+                  ? 'border-[#14532d] bg-[#052e16]/70 text-[#86efac]'
+                  : 'border-[#713f12] bg-[#2a1f0b]/80 text-[#fde047]'
+              }`}
+            >
+              {isAiReady(aiCfg) ? `AI: ${getPreset(aiCfg.provider).name.replace('Google ', '').replace(' NIM', '')}` : 'AI Key'}
+            </button>
             <button
               type="button"
               onClick={handleUndo}
@@ -435,11 +516,20 @@ export default function StitchStudio({ initialPrompt, onBackHome }: Props) {
                 />
                 <button
                   type="submit"
-                  className="rounded-xl bg-[#f1f3f4] px-3 py-1.5 text-xs font-semibold text-[#111216] hover:bg-white"
+                  disabled={inlineBusy}
+                  className="rounded-xl bg-[#f1f3f4] px-3 py-1.5 text-xs font-semibold text-[#111216] hover:bg-white disabled:opacity-50"
                 >
-                  Fix
+                  {inlineBusy ? '…' : 'Fix'}
                 </button>
               </form>
+              <div className="mt-1.5 flex items-center justify-between text-[9.5px]">
+                <span className={isAiReady(aiCfg) ? 'text-[#86efac]' : 'text-[#fde047]'}>
+                  {isAiReady(aiCfg) ? `● ${getPreset(aiCfg.provider).name} · ${aiCfg.model}` : '○ Local mode (no key)'}
+                </span>
+                <button type="button" onClick={() => setShowAiModal(true)} className="text-[#93c5fd] hover:underline">
+                  {isAiReady(aiCfg) ? 'AI Settings' : 'Connect AI'}
+                </button>
+              </div>
               <div className="mt-2 flex flex-wrap gap-1">
                 {MINI_QUICK_ACTIONS.map((qa) => (
                   <button
