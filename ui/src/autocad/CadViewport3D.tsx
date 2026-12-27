@@ -173,8 +173,9 @@ function ExtrudedDoc({ doc, selectedIds, onSelect }: Props) {
 }
 
 function CameraAutoFit({ span, bg }: { span: number; bg: string }) {
-  const { camera, scene, gl, invalidate, controls } = useThree()
+  const { camera, scene, gl, invalidate, controls, size } = useThree()
   useEffect(() => {
+    if (size.width <= 0 || size.height <= 0) return
     const dist = Math.max(span * 1.48, 22)
     camera.position.set(dist * 0.72, dist * 0.66, dist * 0.88)
     camera.near = 0.1
@@ -188,9 +189,12 @@ function CameraAutoFit({ span, bg }: { span: number; bg: string }) {
       camera.lookAt(0, 0, 0)
     }
     scene.background = new Color(bg)
-    gl.render(scene, camera)
-    invalidate()
-  }, [span, bg, camera, scene, gl, invalidate, controls])
+    const raf = requestAnimationFrame(() => {
+      gl.render(scene, camera)
+      invalidate()
+    })
+    return () => cancelAnimationFrame(raf)
+  }, [span, bg, camera, scene, gl, invalidate, controls, size.width, size.height])
   return null
 }
 

@@ -36,6 +36,12 @@ export const COMMAND_ALIASES: Record<string, { action: 'tool' | 'cmd'; tool?: Ca
   mtext: { action: 'tool', tool: 'text', label: 'MTEXT' },
   dim: { action: 'tool', tool: 'dimension', label: 'DIMLINEAR' },
   dli: { action: 'tool', tool: 'dimension', label: 'DIMLINEAR' },
+  dal: { action: 'tool', tool: 'dim_aligned', label: 'DIMALIGNED' },
+  dimaligned: { action: 'tool', tool: 'dim_aligned', label: 'DIMALIGNED' },
+  dan: { action: 'tool', tool: 'dim_angular', label: 'DIMANGULAR' },
+  dimangular: { action: 'tool', tool: 'dim_angular', label: 'DIMANGULAR' },
+  revcloud: { action: 'tool', tool: 'revcloud', label: 'REVCLOUD' },
+  rc: { action: 'tool', tool: 'revcloud', label: 'REVCLOUD' },
   m: { action: 'tool', tool: 'move', label: 'MOVE' },
   move: { action: 'tool', tool: 'move', label: 'MOVE' },
   co: { action: 'tool', tool: 'copy', label: 'COPY' },
@@ -117,4 +123,4 @@ export function parseCoordInput(raw: string, lastPoint: Vec2 | null): Vec2 | nul
 }
 
 export const COMMAND_HELP =
-  'Commands: L (Line), PL (Polyline), C (Circle), A (Arc), REC (Rect), EL (Ellipse), POL (Polygon), SPL (Spline), H (Hatch), T (Text), DIM (Dimension), M (Move), CO (Copy), RO (Rotate), MI (Mirror), SC (Scale), O (Offset), F (Fillet), TR (Trim), AR (Array), E (Erase), X (Explode), U (Undo), REDO, ZE (Zoom Extents), DIST, AREA, SAVE, PLOT, DXF, 3D, AI 3BHK 15x11m. Coords: 10,5 | @5,0 | @5<45.'
+  'Commands: L (Line), PL (Polyline), C (Circle), A (Arc), REC (Rect), EL (Ellipse), POL (Polygon), SPL (Spline), RC (RevCloud), H (Hatch), T (Text), DLI/DAL/DAN (Dim Linear/Aligned/Angular), LE (Leader), TB (Table), M (Move), CO (Copy), RO (Rotate), MI (Mirror), SC (Scale), O (Offset), F (Fillet), CHA (Chamfer), TR (Trim), EX (Extend), AR (Array), E (Erase), U (Undo), REDO, ZE (Zoom Extents), CHECK, LIST, ID, DIST, AREA, SAVE, PLOT, DXF, 3D, AI 3BHK 36x24. Coords: 10,5 | @5,0 | @5<45.'

@@ -1,6 +1,7 @@
 // Real AutoCAD DXF R2000 (AC1015) exporter and lightweight importer for desktop/web CAD interoperability
 
-import { drawingBBox, formatFeetInches, nextId, resolveColor } from './geometry'
+import { blockArcPath, getBlockDef } from './blocks'
+import { buildRevCloudPath, computeAngleDeg, drawingBBox, formatFeetInches, nextId, resolveColor } from './geometry'
 import type { CadDocument, CadEntity, CadLayer } from './types'
 
 const HEX_TO_ACI: Record<string, number> = {
@@ -118,7 +119,39 @@ export function exportDocToSvg(doc: CadDocument, monochrome = false): string {
     .map((e) => {
       const c = stroke(e)
       if (e.type === 'line') return `<line x1="${e.x}" y1="${-(e.y ?? 0)}" x2="${e.x2}" y2="${-(e.y2 ?? 0)}" stroke="${c}" stroke-width="${sw}"/>`
-      if (e.type === 'rect') return `<rect x="${e.x}" y="${-((e.y ?? 0) + (e.h ?? 0))}" width="${e.w}" height="${e.h}" fill="none" stroke="${c}" stroke-width="${e.layerId === 'walls' ? swHeavy : sw}"/>`
+      if (e.type === 'rect') {
+        const fill = e.hatchPattern === 'solid' ? (monochrome ? '#e5e7eb' : c) : 'none'
+        return `<rect x="${e.x}" y="${-((e.y ?? 0) + (e.h ?? 0))}" width="${e.w}" height="${e.h}" fill="${fill}" fill-opacity="${e.hatchPattern === 'solid' ? '0.65' : '0'}" stroke="${c}" stroke-width="${e.layerId === 'walls' ? swHeavy : sw}"/>`
+      }
+      if (e.type === 'revcloud') {
+        const d = buildRevCloudPath(e.x ?? 0, -((e.y ?? 0) + (e.h ?? 0)), e.w ?? 2, e.h ?? 2, 1.0)
+        return `<path d="${d}" fill="none" stroke="${c}" stroke-width="${sw}"/>`
+      }
+      if (e.type === 'angular_dim') {
+        const vx = e.x ?? 0, vy = e.y ?? 0, ax = e.x2 ?? vx + 2, ay = e.y2 ?? vy, bx = e.x3 ?? vx, by = e.y3 ?? vy + 2
+        const deg = computeAngleDeg({ x: vx, y: vy }, { x: ax, y: ay }, { x: bx, y: by })
+        const r = Math.min(2.6, Math.max(0.8, Math.hypot(ax - vx, ay - vy) * 0.4))
+        const fs = Math.max(0.32, maxSpan * 0.024)
+        return `<g stroke="${c}" stroke-width="${sw * 0.8}" fill="${c}"><line x1="${vx}" y1="${-vy}" x2="${ax}" y2="${-ay}"/><line x1="${vx}" y1="${-vy}" x2="${bx}" y2="${-by}"/><circle cx="${vx}" cy="${-vy}" r="${r}" fill="none" stroke-dasharray="0.2 0.2"/><text x="${vx + r * 0.8}" y="${-(vy + r * 0.5)}" font-size="${fs}" stroke="none">${deg.toFixed(1)}°</text></g>`
+      }
+      if (e.type === 'block') {
+        const def = getBlockDef(e.blockName)
+        if (!def) return ''
+        const sc = e.scale ?? 1
+        const rot = -((e.rotation ?? 0) * 180) / Math.PI
+        const inner = def.shapes
+          .map((s) =>
+            s.kind === 'rect'
+              ? `<rect x="${s.x}" y="${-(s.y + s.h)}" width="${s.w}" height="${s.h}" fill="none" stroke="${c}" stroke-width="${sw / sc}"/>`
+              : s.kind === 'circle'
+                ? `<circle cx="${s.cx}" cy="${-s.cy}" r="${s.r}" fill="none" stroke="${c}" stroke-width="${sw / sc}"/>`
+                : s.kind === 'line'
+                  ? `<line x1="${s.x1}" y1="${-s.y1}" x2="${s.x2}" y2="${-s.y2}" stroke="${c}" stroke-width="${sw / sc}"/>`
+                  : `<path d="${blockArcPath(s.cx, -s.cy, s.r, -s.endDeg, -s.startDeg)}" fill="none" stroke="${c}" stroke-width="${sw / sc}"/>`,
+          )
+          .join('')
+        return `<g transform="translate(${e.x ?? 0}, ${-(e.y ?? 0)}) rotate(${rot}) scale(${sc})">${inner}</g>`
+      }
       if (e.type === 'circle') return `<circle cx="${e.x}" cy="${-(e.y ?? 0)}" r="${e.r}" fill="none" stroke="${c}" stroke-width="${sw}"/>`
       if (e.type === 'arc') {
         const cx = e.x ?? 0

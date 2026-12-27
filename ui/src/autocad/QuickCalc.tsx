@@ -76,6 +76,11 @@ export default function QuickCalc({ onSendToCommand }: Props) {
       setExpr(Number.isNaN(res) ? 'Error' : String(res))
       return
     }
+    if (key === '√') {
+      const val = safeCalc(expr)
+      setExpr(Number.isNaN(val) || val < 0 ? 'Error' : String(Number(Math.sqrt(val).toFixed(6))))
+      return
+    }
     if (key === 'MC') return setMemory(0)
     if (key === 'MR') return setExpr(String(memory))
     if (key === 'MS') return setMemory(safeCalc(expr) || 0)
@@ -151,16 +156,16 @@ export default function QuickCalc({ onSendToCommand }: Props) {
               </button>
             ))}
           </div>
-          <div className="grid flex-1 grid-cols-4 gap-0.5 text-[10.5px] font-medium">
-            {['7', '8', '9', '÷', '4', '5', '6', '×', '1', '2', '3', '−', '0', '.', '=', '+'].map((k) => (
+          <div className="grid flex-1 grid-cols-4 gap-0.5 text-[10px] font-medium">
+            {['7', '8', '9', '÷', '4', '5', '6', '×', '1', '2', '3', '−', '0', '.', '√', '+', '=', '⌫'].map((k) => (
               <button
                 key={k}
                 type="button"
                 onClick={() => press(k)}
                 className={`rounded transition ${
                   k === '='
-                    ? 'bg-[#2563eb] text-white hover:bg-[#1d4ed8]'
-                    : ['÷', '×', '−', '+'].includes(k)
+                    ? 'col-span-3 bg-[#2563eb] text-white hover:bg-[#1d4ed8]'
+                    : ['÷', '×', '−', '+', '√'].includes(k)
                       ? 'bg-[#1f293d] text-[#93c5fd] hover:bg-[#2a3852]'
                       : 'bg-[#121824] text-white hover:bg-[#1d2638]'
                 }`}
