@@ -935,17 +935,19 @@ export default function App() {
           </span>
         )}
         <nav aria-label="View" className="ml-auto flex shrink-0 items-center gap-1">
-          {VIEWS.map((v) =>
-            tab(
-              view === v.id,
-              () => {
-                setView(v.id)
-                if (v.id === 'review') setReviewVisited(true)
-              },
-              v.label,
-              narrow ? 'px-1.5!' : '',
-            ),
-          )}
+          {VIEWS.map((v) => (
+            <span key={v.id} className="contents">
+              {tab(
+                view === v.id,
+                () => {
+                  setView(v.id)
+                  if (v.id === 'review') setReviewVisited(true)
+                },
+                v.label,
+                narrow ? 'px-1.5!' : '',
+              )}
+            </span>
+          ))}
         </nav>
         {mode === 'drawer' && (
           <button
