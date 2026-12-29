@@ -1,24 +1,102 @@
-// Real AutoCAD DXF R2000 (AC1015) exporter and lightweight importer for desktop/web CAD interoperability
+// Full AutoCAD DXF R2000 (AC1015) exporter/importer with bulge arcs, BLOCK/INSERT/ATTRIB, HATCH, ELLIPSE, SPLINE, DIMENSION
+// Bulge formulas ported from mozman/ezdxf math/bulge.py
 
-import { blockArcPath, getBlockDef } from './blocks'
+import { blockArcPath, getBlockDef, type BlockDef } from './blocks'
+import { resolvePen } from './ctb'
 import { buildRevCloudPath, computeAngleDeg, drawingBBox, formatFeetInches, nextId, resolveColor } from './geometry'
-import type { CadDocument, CadEntity, CadLayer } from './types'
+import { buildHatchSvgPath, computeCompositeMoments } from './hatchEngine'
+import { renderEffectiveFontSize } from './paperSpace'
+import { getPatPattern } from './patParser'
+import type { CadDocument, CadEntity, CadLayer, CustomBlockRecord, CustomBlockShape, PlotStyleTable, Vec2 } from './types'
+
+const BULGE_TOL = 1e-12
+
+export function arcToBulge(center: Vec2, startAngle: number, endAngle: number, radius: number): { start: Vec2; end: Vec2; bulge: number } {
+  const tau = Math.PI * 2
+  const sweep = ((endAngle - startAngle) % tau + tau) % tau
+  return {
+    start: { x: center.x + Math.cos(startAngle) * radius, y: center.y + Math.sin(startAngle) * radius },
+    end: { x: center.x + Math.cos(endAngle) * radius, y: center.y + Math.sin(endAngle) * radius },
+    bulge: Math.tan(sweep / 4),
+  }
+}
+
+export function bulgeSignedRadius(start: Vec2, end: Vec2, bulge: number): number {
+  if (Math.abs(bulge) < BULGE_TOL) throw new Error('bulge value must not be 0')
+  return (Math.hypot(end.x - start.x, end.y - start.y) * (1 + bulge * bulge)) / (4 * bulge)
+}
+
+export function bulgeRadius(start: Vec2, end: Vec2, bulge: number): number {
+  return Math.abs(bulgeSignedRadius(start, end, bulge))
+}
+
+export function bulgeCenter(start: Vec2, end: Vec2, bulge: number): Vec2 {
+  const ang = Math.atan2(end.y - start.y, end.x - start.x) + (Math.PI / 2 - Math.atan(bulge) * 2)
+  const sr = bulgeSignedRadius(start, end, bulge)
+  return { x: start.x + Math.cos(ang) * sr, y: start.y + Math.sin(ang) * sr }
+}
+
+export function bulgeToArc(start: Vec2, end: Vec2, bulge: number): { center: Vec2; startAngle: number; endAngle: number; radius: number } {
+  const center = bulgeCenter(start, end, bulge)
+  const radius = Math.abs(bulgeSignedRadius(start, end, bulge))
+  if (bulge < 0) {
+    return {
+      center,
+      startAngle: Math.atan2(end.y - center.y, end.x - center.x),
+      endAngle: Math.atan2(start.y - center.y, start.x - center.x),
+      radius,
+    }
+  }
+  return {
+    center,
+    startAngle: Math.atan2(start.y - center.y, start.x - center.x),
+    endAngle: Math.atan2(end.y - center.y, end.x - center.x),
+    radius,
+  }
+}
+
+export function bulge3Points(start: Vec2, end: Vec2, mid: Vec2): number {
+  const a1 = Math.atan2(start.y - mid.y, start.x - mid.x)
+  const a2 = Math.atan2(end.y - mid.y, end.x - mid.x)
+  const a = (Math.PI - a1 + a2) / 2
+  if (Math.abs(Math.cos(a)) < BULGE_TOL) return 0
+  return Math.tan(a)
+}
+
+// Convert a rounded rectangle into an 8-vertex bulged LWPOLYLINE (exact tan(PI/8) quarter-arcs)
+function roundedRectVertices(x: number, y: number, w: number, h: number, rRaw: number): { pts: Vec2[]; bulges: number[] } {
+  const r = Math.max(0, Math.min(rRaw, Math.abs(w) * 0.45, Math.abs(h) * 0.45))
+  const qBulge = Math.tan(Math.PI / 8)
+  const rx = Math.min(x, x + w)
+  const ry = Math.min(y, y + h)
+  const rw = Math.abs(w)
+  const rh = Math.abs(h)
+  if (r < 1e-4) {
+    return {
+      pts: [{ x: rx, y: ry }, { x: rx + rw, y: ry }, { x: rx + rw, y: ry + rh }, { x: rx, y: ry + rh }],
+      bulges: [0, 0, 0, 0],
+    }
+  }
+  return {
+    pts: [
+      { x: rx + r, y: ry },
+      { x: rx + rw - r, y: ry },
+      { x: rx + rw, y: ry + r },
+      { x: rx + rw, y: ry + rh - r },
+      { x: rx + rw - r, y: ry + rh },
+      { x: rx + r, y: ry + rh },
+      { x: rx, y: ry + rh - r },
+      { x: rx, y: ry + r },
+    ],
+    bulges: [0, qBulge, 0, qBulge, 0, qBulge, 0, qBulge],
+  }
+}
 
 const HEX_TO_ACI: Record<string, number> = {
-  '#f87171': 1,
-  '#ef4444': 1,
-  '#fde047': 2,
-  '#fbbf24': 2,
-  '#4ade80': 3,
-  '#34d399': 3,
-  '#38bdf8': 4,
-  '#60a5fa': 5,
-  '#818cf8': 5,
-  '#e879f9': 6,
-  '#f1f5f9': 7,
-  '#f8fafc': 7,
-  '#e2e8f0': 7,
-  '#94a3b8': 8,
+  '#f87171': 1, '#ef4444': 1, '#fde047': 2, '#fbbf24': 2,
+  '#4ade80': 3, '#34d399': 3, '#38bdf8': 4, '#60a5fa': 5,
+  '#818cf8': 5, '#e879f9': 6, '#f1f5f9': 7, '#f8fafc': 7,
+  '#e2e8f0': 7, '#94a3b8': 8,
 }
 
 function aciForHex(hex: string): number {
@@ -27,22 +105,104 @@ function aciForHex(hex: string): number {
 
 function lineEnt(layer: string, x1: number, y1: number, x2: number, y2: number): string[] {
   return [
-    '0', 'LINE',
-    '8', layer,
-    '10', x1.toFixed(4),
-    '20', y1.toFixed(4),
-    '30', '0',
-    '11', x2.toFixed(4),
-    '21', y2.toFixed(4),
-    '31', '0',
+    '0', 'LINE', '8', layer,
+    '10', x1.toFixed(4), '20', y1.toFixed(4), '30', '0',
+    '11', x2.toFixed(4), '21', y2.toFixed(4), '31', '0',
   ]
 }
 
+function emitLwPolyline(layer: string, pts: Vec2[], closed: boolean, bulges?: number[]): string[] {
+  const out: string[] = ['0', 'LWPOLYLINE', '8', layer, '90', String(pts.length), '70', closed ? '1' : '0']
+  for (let i = 0; i < pts.length; i++) {
+    out.push('10', pts[i].x.toFixed(4), '20', pts[i].y.toFixed(4))
+    const b = bulges?.[i] ?? 0
+    if (Math.abs(b) > BULGE_TOL) out.push('42', b.toFixed(6))
+  }
+  return out
+}
+
+function emitBlockGeometry(def: BlockDef, layer = '0'): string[] {
+  const out: string[] = []
+  for (const s of def.shapes) {
+    if (s.kind === 'line') {
+      out.push(...lineEnt(layer, s.x1, s.y1, s.x2, s.y2))
+    } else if (s.kind === 'circle') {
+      out.push('0', 'CIRCLE', '8', layer, '10', s.cx.toFixed(4), '20', s.cy.toFixed(4), '30', '0', '40', s.r.toFixed(4))
+    } else if (s.kind === 'arc') {
+      out.push('0', 'ARC', '8', layer, '10', s.cx.toFixed(4), '20', s.cy.toFixed(4), '30', '0', '40', s.r.toFixed(4), '50', s.startDeg.toFixed(2), '51', s.endDeg.toFixed(2))
+    } else if (s.kind === 'rect') {
+      out.push(...emitLwPolyline(layer, [
+        { x: s.x, y: s.y }, { x: s.x + s.w, y: s.y },
+        { x: s.x + s.w, y: s.y + s.h }, { x: s.x, y: s.y + s.h },
+      ], true))
+    }
+  }
+  return out
+}
+
+function emitHatchEntity(ln: string, outer: Vec2[], holes: Vec2[][], patternName: string, angleDeg: number, scale: number, bulges?: number[]): string[] {
+  const pName = patternName.toUpperCase()
+  const isSolid = pName === 'SOLID' || pName === 'GRADIENT'
+  const loops = [outer, ...holes]
+  const out: string[] = [
+    '0', 'HATCH', '8', ln,
+    '10', '0', '20', '0', '30', '0',
+    '210', '0', '220', '0', '230', '1',
+    '2', isSolid ? 'SOLID' : pName,
+    '70', isSolid ? '1' : '0',
+    '71', '0',
+    '91', String(loops.length),
+  ]
+  for (let li = 0; li < loops.length; li++) {
+    const lp = loops[li]
+    const hasBulge = li === 0 && bulges && bulges.some((b) => Math.abs(b) > BULGE_TOL)
+    out.push('92', li === 0 ? '3' : '2', '72', hasBulge ? '1' : '0', '73', '1', '93', String(lp.length))
+    for (let vi = 0; vi < lp.length; vi++) {
+      out.push('10', lp[vi].x.toFixed(4), '20', lp[vi].y.toFixed(4))
+      if (hasBulge) out.push('42', (bulges?.[vi] ?? 0).toFixed(6))
+    }
+    out.push('97', '0')
+  }
+  out.push('75', '0', '76', isSolid ? '0' : '1')
+  if (!isSolid) {
+    out.push('52', angleDeg.toFixed(2), '41', scale.toFixed(4), '77', '0')
+    const pat = getPatPattern(pName)
+    if (pat && pat.lines.length) {
+      out.push('78', String(pat.lines.length))
+      for (const pl of pat.lines) {
+        out.push(
+          '53', ((pl.angleDeg + angleDeg) % 360).toFixed(3),
+          '43', (pl.origin[0] * scale).toFixed(4),
+          '44', (pl.origin[1] * scale).toFixed(4),
+          '45', (pl.offset[0] * scale).toFixed(4),
+          '46', (pl.offset[1] * scale).toFixed(4),
+          '79', String(pl.dashes.length),
+        )
+        for (const d of pl.dashes) out.push('49', (d * scale).toFixed(4))
+      }
+    }
+  }
+  return out
+}
+
 export function exportDocToDxf(doc: CadDocument): string {
+  const customMap = doc.customBlocks
+  const usedBlockNames = new Set<string>()
+  const dimEntities: { e: CadEntity; blockName: string; layerName: string }[] = []
+  const layerName = (id: string) => doc.layers.find((l) => l.id === id)?.name ?? '0'
+
+  for (const e of doc.entities) {
+    if (e.type === 'block' && e.blockName) usedBlockNames.add(e.blockName)
+    if (e.type === 'dimension') {
+      dimEntities.push({ e, blockName: `*D${dimEntities.length + 1}`, layerName: layerName(e.layerId) })
+    }
+  }
+
   const out: string[] = [
     '0', 'SECTION', '2', 'HEADER',
     '9', '$ACADVER', '1', 'AC1015',
     '9', '$INSUNITS', '70', doc.units === 'mm' ? '4' : doc.units === 'ft' ? '2' : '6',
+    '9', '$MEASUREMENT', '70', doc.units === 'ft' ? '0' : '1',
     '0', 'ENDSEC',
     '0', 'SECTION', '2', 'TABLES',
     '0', 'TABLE', '2', 'LAYER', '70', String(doc.layers.length),
@@ -51,25 +211,65 @@ export function exportDocToDxf(doc: CadDocument): string {
   for (const l of doc.layers) {
     out.push('0', 'LAYER', '2', l.name, '70', l.frozen ? '1' : '0', '62', String(l.visible ? aciForHex(l.color) : -aciForHex(l.color)), '6', l.linetype.toUpperCase())
   }
-  out.push('0', 'ENDTAB', '0', 'ENDSEC', '0', 'SECTION', '2', 'ENTITIES')
+  out.push('0', 'ENDTAB', '0', 'ENDSEC')
 
-  const layerName = (id: string) => doc.layers.find((l) => l.id === id)?.name ?? '0'
+  // Real BLOCKS section (built-ins + Blockify custom blocks + anonymous *D# dimension geometry)
+  out.push('0', 'SECTION', '2', 'BLOCKS')
+  for (const bn of usedBlockNames) {
+    const def = getBlockDef(bn, customMap)
+    out.push('0', 'BLOCK', '8', '0', '2', bn, '70', '0', '10', '0', '20', '0', '30', '0', '3', bn, '1', '')
+    if (def) out.push(...emitBlockGeometry(def, '0'))
+    out.push('0', 'ENDBLK', '8', '0')
+  }
+  for (const dm of dimEntities) {
+    const x1 = dm.e.x ?? 0, y1 = dm.e.y ?? 0, x2 = dm.e.x2 ?? x1, y2 = dm.e.y2 ?? y1
+    const len = Math.hypot(x2 - x1, y2 - y1) || 1
+    const off = dm.e.dimOffset ?? 1.6
+    const nx = -(y2 - y1) / len, ny = (x2 - x1) / len
+    const ax1 = x1 + nx * off, ay1 = y1 + ny * off, ax2 = x2 + nx * off, ay2 = y2 + ny * off
+    const label = dm.e.text || (doc.units === 'ft' ? formatFeetInches(len) : `${len.toFixed(2)} ${doc.units}`)
+    out.push('0', 'BLOCK', '8', '0', '2', dm.blockName, '70', '1', '10', '0', '20', '0', '30', '0', '3', dm.blockName, '1', '')
+    out.push(...lineEnt(dm.layerName, x1, y1, ax1, ay1))
+    out.push(...lineEnt(dm.layerName, x2, y2, ax2, ay2))
+    out.push(...lineEnt(dm.layerName, ax1, ay1, ax2, ay2))
+    out.push('0', 'TEXT', '8', dm.layerName, '10', ((ax1 + ax2) / 2).toFixed(4), '20', ((ay1 + ay2) / 2 + 0.25).toFixed(4), '30', '0', '40', '0.45', '1', label)
+    out.push('0', 'ENDBLK', '8', '0')
+  }
+  out.push('0', 'ENDSEC', '0', 'SECTION', '2', 'ENTITIES')
 
+  let dimIdx = 0
   for (const e of doc.entities) {
     const ln = layerName(e.layerId)
     if (e.type === 'line') {
       out.push(...lineEnt(ln, e.x ?? 0, e.y ?? 0, e.x2 ?? 0, e.y2 ?? 0))
     } else if (e.type === 'rect') {
-      const x = e.x ?? 0
-      const y = e.y ?? 0
-      const w = e.w ?? 0
-      const h = e.h ?? 0
-      out.push('0', 'LWPOLYLINE', '8', ln, '90', '4', '70', '1', '10', x.toFixed(4), '20', y.toFixed(4), '10', (x + w).toFixed(4), '20', y.toFixed(4), '10', (x + w).toFixed(4), '20', (y + h).toFixed(4), '10', x.toFixed(4), '20', (y + h).toFixed(4))
-    } else if ((e.type === 'polyline' || e.type === 'spline' || e.type === 'hatch') && e.points?.length) {
-      out.push('0', 'LWPOLYLINE', '8', ln, '90', String(e.points.length), '70', e.closed ? '1' : '0')
-      for (const p of e.points) out.push('10', p.x.toFixed(4), '20', p.y.toFixed(4))
+      const rr = roundedRectVertices(e.x ?? 0, e.y ?? 0, e.w ?? 0, e.h ?? 0, e.cornerRadius ?? 0)
+      out.push(...emitLwPolyline(ln, rr.pts, true, rr.bulges))
+      if (e.hatchPattern) {
+        out.push(...emitHatchEntity(layerName('hatch'), rr.pts, [], e.hatchPattern, e.hatchAngle ?? 0, e.hatchScale ?? 1, rr.bulges))
+      }
+    } else if (e.type === 'hatch' && e.points?.length) {
+      out.push(...emitHatchEntity(ln, e.points, e.holes ?? [], e.hatchPattern ?? 'ansi31', e.hatchAngle ?? 0, e.hatchScale ?? 1, e.bulges))
+    } else if ((e.type === 'polyline' || e.type === 'polygon') && e.points?.length) {
+      out.push(...emitLwPolyline(ln, e.points, Boolean(e.closed || e.type === 'polygon'), e.bulges))
+    } else if (e.type === 'spline' && e.points?.length) {
+      out.push('0', 'SPLINE', '8', ln, '70', e.closed ? '1' : '8', '71', '3', '74', String(e.points.length))
+      for (const p of e.points) out.push('11', p.x.toFixed(4), '21', p.y.toFixed(4), '31', '0')
     } else if (e.type === 'circle') {
       out.push('0', 'CIRCLE', '8', ln, '10', (e.x ?? 0).toFixed(4), '20', (e.y ?? 0).toFixed(4), '30', '0', '40', (e.r ?? 0.5).toFixed(4))
+    } else if (e.type === 'ellipse') {
+      const rx = Math.max(0.05, e.rx ?? 1)
+      const ry = Math.max(0.05, e.ry ?? 0.5)
+      const majorX = rx >= ry ? rx : 0
+      const majorY = rx >= ry ? 0 : ry
+      const ratio = rx >= ry ? ry / rx : rx / ry
+      out.push(
+        '0', 'ELLIPSE', '8', ln,
+        '10', (e.x ?? 0).toFixed(4), '20', (e.y ?? 0).toFixed(4), '30', '0',
+        '11', majorX.toFixed(4), '21', majorY.toFixed(4), '31', '0',
+        '40', Math.min(1, Math.max(0.01, ratio)).toFixed(6),
+        '41', '0', '42', (Math.PI * 2).toFixed(6),
+      )
     } else if (e.type === 'arc') {
       const sDeg = ((e.startAngle ?? 0) * 180) / Math.PI
       const eDeg = ((e.endAngle ?? Math.PI / 2) * 180) / Math.PI
@@ -79,15 +279,37 @@ export function exportDocToDxf(doc: CadDocument): string {
     } else if (e.type === 'point') {
       out.push('0', 'POINT', '8', ln, '10', (e.x ?? 0).toFixed(4), '20', (e.y ?? 0).toFixed(4), '30', '0')
     } else if (e.type === 'dimension') {
-      const x1 = e.x ?? 0
-      const y1 = e.y ?? 0
-      const x2 = e.x2 ?? 0
-      const y2 = e.y2 ?? 0
-      const len = Math.hypot(x2 - x1, y2 - y1)
-      out.push(...lineEnt(ln, x1, y1, x2, y2))
-      out.push('0', 'TEXT', '8', ln, '10', ((x1 + x2) / 2).toFixed(4), '20', ((y1 + y2) / 2 + (e.dimOffset ?? 0.8)).toFixed(4), '30', '0', '40', '0.28', '1', `${len.toFixed(2)} ${doc.units}`)
+      const dm = dimEntities[dimIdx++]
+      const x1 = e.x ?? 0, y1 = e.y ?? 0, x2 = e.x2 ?? 0, y2 = e.y2 ?? 0
+      const len = Math.hypot(x2 - x1, y2 - y1) || 1
+      const off = e.dimOffset ?? 1.6
+      const nx = -(y2 - y1) / len, ny = (x2 - x1) / len
+      const label = e.text || (doc.units === 'ft' ? formatFeetInches(len) : `${len.toFixed(2)} ${doc.units}`)
+      out.push(
+        '0', 'DIMENSION', '8', ln, '2', dm.blockName, '3', e.dimStyleId ?? 'Standard',
+        '10', (x2 + nx * off).toFixed(4), '20', (y2 + ny * off).toFixed(4), '30', '0',
+        '13', x1.toFixed(4), '23', y1.toFixed(4), '33', '0',
+        '14', x2.toFixed(4), '24', y2.toFixed(4), '34', '0',
+        '70', '33', '1', label,
+      )
     } else if (e.type === 'block') {
-      out.push('0', 'TEXT', '8', ln, '10', (e.x ?? 0).toFixed(4), '20', (e.y ?? 0).toFixed(4), '30', '0', '40', '0.25', '1', `[${e.blockName ?? 'BLOCK'}]`)
+      const sc = e.scale ?? 1
+      const deg = ((e.rotation ?? 0) * 180) / Math.PI
+      const attrEntries = e.attribs ? Object.entries(e.attribs) : []
+      out.push(
+        '0', 'INSERT', '8', ln, '2', e.blockName ?? 'BLOCK',
+        ...(attrEntries.length ? ['66', '1'] : []),
+        '10', (e.x ?? 0).toFixed(4), '20', (e.y ?? 0).toFixed(4), '30', '0',
+        '41', sc.toFixed(4), '42', sc.toFixed(4), '43', sc.toFixed(4),
+        '50', deg.toFixed(2),
+      )
+      for (const [tag, val] of attrEntries) {
+        out.push('0', 'ATTRIB', '8', ln, '10', (e.x ?? 0).toFixed(4), '20', (e.y ?? 0).toFixed(4), '30', '0', '40', '0.35', '1', val, '2', tag, '70', '0')
+      }
+      if (attrEntries.length) out.push('0', 'SEQEND', '8', ln)
+    } else if (e.type === 'leader') {
+      out.push(...lineEnt(ln, e.x ?? 0, e.y ?? 0, e.x2 ?? 0, e.y2 ?? 0))
+      if (e.text) out.push('0', 'TEXT', '8', ln, '10', (e.x2 ?? 0).toFixed(4), '20', (e.y2 ?? 0).toFixed(4), '30', '0', '40', (e.fontSize ?? 0.5).toFixed(3), '1', e.text)
     }
   }
 
@@ -109,21 +331,41 @@ function safeNum(n: number | undefined, fallback = 0): number {
   return typeof n === 'number' && Number.isFinite(n) ? n : fallback
 }
 
-export function exportDocToSvg(doc: CadDocument, monochrome = false): string {
-  const stroke = (el: CadEntity) => (monochrome ? '#111827' : safeColor(resolveColor(el, doc.layers), '#cbd5e1'))
-  const visible = new Set(doc.layers.filter((l) => l.visible && !l.frozen).map((l) => l.id))
+export interface SvgExportOptions {
+  plotTable?: PlotStyleTable
+  frozenLayerIds?: string[]
+  viewBox?: { minX: number; minY: number; w: number; h: number }
+  vpScaleDenom?: number
+  transparentBg?: boolean
+}
+
+export function exportDocToSvg(doc: CadDocument, monochrome = false, opts: SvgExportOptions = {}): string {
+  const customMap = doc.customBlocks
+  const plotTable = opts.plotTable
+  const frozenSet = new Set(opts.frozenLayerIds ?? [])
+  const penFor = (el: CadEntity): { stroke: string; swScale: number; opacity: number } => {
+    if (plotTable) {
+      const p = resolvePen(el, doc.layers, plotTable)
+      return { stroke: safeColor(p.stroke, '#111827'), swScale: Math.max(0.45, Math.min(3.0, p.lineweightMm / 0.25)), opacity: p.opacity }
+    }
+    return { stroke: monochrome ? '#111827' : safeColor(resolveColor(el, doc.layers), '#cbd5e1'), swScale: el.layerId === 'walls' ? 1.45 : 1, opacity: 1 }
+  }
+  const stroke = (el: CadEntity) => penFor(el).stroke
+  const visible = new Set(doc.layers.filter((l) => l.visible && !l.frozen && !frozenSet.has(l.id)).map((l) => l.id))
   const ents = doc.entities.filter((e) => visible.has(e.layerId))
   const bbox = drawingBBox(ents)
-  const rawW = Math.max(8, bbox.maxX - bbox.minX)
-  const rawH = Math.max(6, bbox.maxY - bbox.minY)
-  const pad = Math.max(2, Math.max(rawW, rawH) * 0.14)
-  const minX = bbox.minX - pad
-  const minY = bbox.minY - pad
-  const maxX = bbox.maxX + pad
-  const maxY = bbox.maxY + pad
+  const rawW = opts.viewBox ? opts.viewBox.w : Math.max(8, bbox.maxX - bbox.minX)
+  const rawH = opts.viewBox ? opts.viewBox.h : Math.max(6, bbox.maxY - bbox.minY)
+  const pad = opts.viewBox ? 0 : Math.max(2, Math.max(rawW, rawH) * 0.14)
+  const minX = opts.viewBox ? opts.viewBox.minX : bbox.minX - pad
+  const minY = opts.viewBox ? opts.viewBox.minY : bbox.minY - pad
+  const maxX = opts.viewBox ? opts.viewBox.minX + opts.viewBox.w : bbox.maxX + pad
+  const maxY = opts.viewBox ? opts.viewBox.minY + opts.viewBox.h : bbox.maxY + pad
   const maxSpan = Math.max(rawW, rawH)
   const sw = Math.max(0.03, maxSpan * 0.0028)
   const swHeavy = sw * 1.45
+  const swFor = (el: CadEntity) => sw * penFor(el).swScale
+  const opFor = (el: CadEntity) => penFor(el).opacity
 
   const defs: string[] = []
   let patIdx = 0
@@ -131,12 +373,22 @@ export function exportDocToSvg(doc: CadDocument, monochrome = false): string {
   const body = ents
     .map((e) => {
       const c = stroke(e)
-      if (e.type === 'line') return `<line x1="${safeNum(e.x)}" y1="${-safeNum(e.y)}" x2="${safeNum(e.x2)}" y2="${-safeNum(e.y2)}" stroke="${c}" stroke-width="${sw}"/>`
+      const ew = swFor(e)
+      const eo = opFor(e)
+      if (e.type === 'line') return `<line x1="${safeNum(e.x)}" y1="${-safeNum(e.y)}" x2="${safeNum(e.x2)}" y2="${-safeNum(e.y2)}" stroke="${c}" stroke-width="${ew}" stroke-opacity="${eo}"/>`
+      if (e.type === 'hatch' && e.points?.length) {
+        const flip = (pts: Vec2[]) => pts.map((p) => ({ x: safeNum(p.x), y: -safeNum(p.y) }))
+        const d = buildHatchSvgPath(flip(e.points), (e.holes ?? []).map(flip))
+        const hc = monochrome ? '#374151' : safeColor(e.hatchColor, c)
+        const linesSvg = (e.hatchLines ?? [])
+          .map((seg) => `<line x1="${seg.x1}" y1="${-seg.y1}" x2="${seg.x2}" y2="${-seg.y2}" stroke="${hc}" stroke-width="${sw * 0.65}" opacity="0.8"/>`)
+          .join('')
+        const fill = e.hatchPattern === 'solid' ? (monochrome ? '#d1d5db' : hc) : 'none'
+        const fillOp = e.hatchPattern === 'solid' ? '0.62' : '0'
+        return `<g><path d="${d}" fill="${fill}" fill-opacity="${fillOp}" fill-rule="evenodd" stroke="${hc}" stroke-width="${sw * 0.55}" stroke-dasharray="0.15 0.12"/>${linesSvg}</g>`
+      }
       if (e.type === 'rect') {
-        const x = safeNum(e.x)
-        const y = safeNum(e.y)
-        const w = safeNum(e.w)
-        const h = safeNum(e.h)
+        const x = safeNum(e.x), y = safeNum(e.y), w = safeNum(e.w), h = safeNum(e.h)
         let fill = 'none'
         let fillOpacity = '0'
         if (e.hatchPattern) {
@@ -179,7 +431,7 @@ export function exportDocToSvg(doc: CadDocument, monochrome = false): string {
             fillOpacity = '1'
           }
         }
-        return `<rect x="${x}" y="${-(y + h)}" width="${w}" height="${h}" fill="${fill}" fill-opacity="${fillOpacity}" stroke="${c}" stroke-width="${e.layerId === 'walls' ? swHeavy : sw}"/>`
+        return `<rect x="${x}" y="${-(y + h)}" width="${w}" height="${h}" rx="${safeNum(e.cornerRadius)}" ry="${safeNum(e.cornerRadius)}" fill="${fill}" fill-opacity="${fillOpacity}" stroke="${c}" stroke-opacity="${eo}" stroke-width="${plotTable ? ew : e.layerId === 'walls' ? swHeavy : ew}"/>`
       }
       if (e.type === 'revcloud') {
         const d = buildRevCloudPath(safeNum(e.x), -(safeNum(e.y) + safeNum(e.h, 2)), safeNum(e.w, 2), safeNum(e.h, 2), 1.0)
@@ -193,7 +445,7 @@ export function exportDocToSvg(doc: CadDocument, monochrome = false): string {
         return `<g stroke="${c}" stroke-width="${sw * 0.8}" fill="${c}"><line x1="${vx}" y1="${-vy}" x2="${ax}" y2="${-ay}"/><line x1="${vx}" y1="${-vy}" x2="${bx}" y2="${-by}"/><circle cx="${vx}" cy="${-vy}" r="${r}" fill="none" stroke-dasharray="0.2 0.2"/><text x="${vx + r * 0.8}" y="${-(vy + r * 0.5)}" font-size="${fs}" stroke="none">${deg.toFixed(1)}°</text></g>`
       }
       if (e.type === 'block') {
-        const def = getBlockDef(e.blockName)
+        const def = getBlockDef(e.blockName, customMap)
         if (!def) return ''
         const sc = safeNum(e.scale, 1) || 1
         const rot = -(safeNum(e.rotation) * 180) / Math.PI
@@ -211,47 +463,35 @@ export function exportDocToSvg(doc: CadDocument, monochrome = false): string {
         return `<g transform="translate(${safeNum(e.x)}, ${-safeNum(e.y)}) rotate(${rot}) scale(${sc})">${inner}</g>`
       }
       if (e.type === 'circle') return `<circle cx="${safeNum(e.x)}" cy="${-safeNum(e.y)}" r="${safeNum(e.r)}" fill="none" stroke="${c}" stroke-width="${sw}"/>`
+      if (e.type === 'ellipse') return `<ellipse cx="${safeNum(e.x)}" cy="${-safeNum(e.y)}" rx="${safeNum(e.rx)}" ry="${safeNum(e.ry)}" fill="none" stroke="${c}" stroke-width="${sw}"/>`
       if (e.type === 'arc') {
-        const cx = safeNum(e.x)
-        const cy = safeNum(e.y)
-        const r = safeNum(e.r, 1)
-        const sa = safeNum(e.startAngle)
-        const ea = safeNum(e.endAngle, Math.PI / 2)
-        const x1 = cx + r * Math.cos(sa)
-        const y1 = cy + r * Math.sin(sa)
-        const x2 = cx + r * Math.cos(ea)
-        const y2 = cy + r * Math.sin(ea)
-        const large = Math.abs(ea - sa) > Math.PI ? 1 : 0
+        const cx = safeNum(e.x), cy = safeNum(e.y), r = safeNum(e.r, 1), sa = safeNum(e.startAngle), ea = safeNum(e.endAngle, Math.PI / 2)
+        const tau = Math.PI * 2
+        const span = (((ea - sa) % tau) + tau) % tau
+        const x1 = cx + r * Math.cos(sa), y1 = cy + r * Math.sin(sa)
+        const x2 = cx + r * Math.cos(ea), y2 = cy + r * Math.sin(ea)
+        const large = span > Math.PI ? 1 : 0
         return `<path d="M ${x1} ${-y1} A ${r} ${r} 0 ${large} 0 ${x2} ${-y2}" fill="none" stroke="${c}" stroke-width="${sw}"/>`
       }
-      if ((e.type === 'polyline' || e.type === 'spline') && e.points?.length) {
+      if ((e.type === 'polyline' || e.type === 'polygon' || e.type === 'spline') && e.points?.length) {
         const pts = e.points.map((p) => `${safeNum(p.x)},${-safeNum(p.y)}`).join(' ')
-        return e.closed
+        return e.closed || e.type === 'polygon'
           ? `<polygon points="${pts}" fill="none" stroke="${c}" stroke-width="${sw}"/>`
           : `<polyline points="${pts}" fill="none" stroke="${c}" stroke-width="${sw}"/>`
       }
       if (e.type === 'text') {
-        const fs = safeNum(e.fontSize, maxSpan * 0.024)
-        return `<text x="${safeNum(e.x)}" y="${-safeNum(e.y)}" fill="${c}" font-size="${fs}" text-anchor="middle" font-family="Arial, sans-serif">${escXml(e.text ?? '')}</text>`
+        const fs = renderEffectiveFontSize(e, maxSpan * 0.024, opts.vpScaleDenom, doc.units)
+        return `<text x="${safeNum(e.x)}" y="${-safeNum(e.y)}" fill="${c}" fill-opacity="${eo}" font-size="${fs}" text-anchor="middle" font-family="Arial, sans-serif">${escXml(e.text ?? '')}</text>`
       }
       if (e.type === 'dimension') {
-        const x1 = safeNum(e.x)
-        const y1 = safeNum(e.y)
-        const x2 = safeNum(e.x2, x1)
-        const y2 = safeNum(e.y2, y1)
+        const x1 = safeNum(e.x), y1 = safeNum(e.y), x2 = safeNum(e.x2, x1), y2 = safeNum(e.y2, y1)
         const off = safeNum(e.dimOffset, Math.max(1.2, maxSpan * 0.055))
-        const dx = x2 - x1
-        const dy = y2 - y1
-        const len = Math.hypot(dx, dy) || 1
-        const nx = -dy / len
-        const ny = dx / len
-        const ax1 = x1 + nx * off
-        const ay1 = y1 + ny * off
-        const ax2 = x2 + nx * off
-        const ay2 = y2 + ny * off
+        const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy) || 1
+        const nx = -dy / len, ny = dx / len
+        const ax1 = x1 + nx * off, ay1 = y1 + ny * off, ax2 = x2 + nx * off, ay2 = y2 + ny * off
         const label = e.text || (doc.units === 'ft' ? formatFeetInches(len) : `${len.toFixed(2)} ${doc.units}`)
-        const fs = Math.max(0.32, maxSpan * 0.026)
-        return `<g stroke="${c}" stroke-width="${sw * 0.75}" fill="${c}">
+        const fs = renderEffectiveFontSize(e, Math.max(0.32, maxSpan * 0.026), opts.vpScaleDenom, doc.units)
+        return `<g stroke="${c}" stroke-width="${ew * 0.75}" stroke-opacity="${eo}" fill="${c}" fill-opacity="${eo}">
           <line x1="${x1}" y1="${-y1}" x2="${ax1}" y2="${-ay1}" stroke-opacity="0.7"/>
           <line x1="${x2}" y1="${-y2}" x2="${ax2}" y2="${-ay2}" stroke-opacity="0.7"/>
           <line x1="${ax1}" y1="${-ay1}" x2="${ax2}" y2="${-ay2}"/>
@@ -264,41 +504,108 @@ export function exportDocToSvg(doc: CadDocument, monochrome = false): string {
     })
     .join('\n')
   const defsBlock = defs.length ? `<defs>\n${defs.join('\n')}\n</defs>\n` : ''
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" preserveAspectRatio="xMidYMid meet" viewBox="${minX} ${-maxY} ${maxX - minX} ${maxY - minY}" style="background:${monochrome ? '#fff' : '#0f1218'}">\n${defsBlock}${body}\n</svg>`
+  const bg = opts.transparentBg ? 'transparent' : monochrome || plotTable ? '#fff' : '#0f1218'
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" preserveAspectRatio="xMidYMid meet" viewBox="${minX} ${-maxY} ${maxX - minX} ${maxY - minY}" style="background:${bg}">\n${defsBlock}${body}\n</svg>`
 }
 
-// Lightweight DXF ASCII importer for LINE, LWPOLYLINE, CIRCLE, TEXT
-export function importDxfText(content: string, existingLayers: CadLayer[]): CadEntity[] {
+export interface DxfImportResult {
+  entities: CadEntity[]
+  customBlocks: Record<string, CustomBlockRecord>
+  units?: 'm' | 'mm' | 'ft'
+}
+
+// Full DXF ASCII importer: BLOCKS, LINE, LWPOLYLINE (w/ code 42 bulge), CIRCLE, ARC, ELLIPSE, SPLINE, TEXT/MTEXT, INSERT+ATTRIB, HATCH
+export function importDxfFull(content: string, existingLayers: CadLayer[]): DxfImportResult {
   const lines = content.split(/\r?\n/).map((s) => s.trim())
   const entities: CadEntity[] = []
-  let inEntities = false
+  const customBlocks: Record<string, CustomBlockRecord> = {}
+  let units: 'm' | 'mm' | 'ft' | undefined
+  let section = ''
   let i = 0
   const layerIdByName = (name: string) =>
     existingLayers.find((l) => l.name.toLowerCase() === name.toLowerCase())?.id ?? '0'
 
+  let activeBlockName: string | null = null
+  let activeBlockShapes: CustomBlockShape[] = []
+  let lastInsert: CadEntity | null = null
+
+  const readPairs = (): [string, string][] => {
+    const pairs: [string, string][] = []
+    while (i + 1 < lines.length && lines[i] !== '0') {
+      pairs.push([lines[i], lines[i + 1]])
+      i += 2
+    }
+    return pairs
+  }
+  const getNum = (pairs: [string, string][], c: string, d = 0) => {
+    const hit = pairs.find((p) => p[0] === c)
+    return hit ? Number(hit[1]) : d
+  }
+  const getStr = (pairs: [string, string][], c: string, d = '') => pairs.find((p) => p[0] === c)?.[1] ?? d
+
   while (i + 1 < lines.length) {
     const code = lines[i]
     const val = lines[i + 1]
-    if (code === '2' && val === 'ENTITIES') {
-      inEntities = true
+    if (code === '0' && val === 'SECTION') { i += 2; continue }
+    if (code === '2' && ['HEADER', 'TABLES', 'BLOCKS', 'ENTITIES'].includes(val)) { section = val; i += 2; continue }
+    if (code === '0' && val === 'ENDSEC') { section = ''; i += 2; continue }
+    if (code === '0' && val === 'EOF') break
+
+    if (section === 'HEADER' && code === '9' && val === '$INSUNITS') {
       i += 2
-      continue
-    }
-    if (inEntities && code === '0' && val === 'ENDSEC') break
-    if (inEntities && code === '0') {
-      const kind = val
-      i += 2
-      const pairs: [string, string][] = []
-      while (i + 1 < lines.length && lines[i] !== '0') {
-        pairs.push([lines[i], lines[i + 1]])
+      if (i + 1 < lines.length && lines[i] === '70') {
+        const u = Number(lines[i + 1])
+        units = u === 4 ? 'mm' : u === 2 ? 'ft' : 'm'
         i += 2
       }
-      const get = (c: string, d = 0) => {
-        const hit = pairs.find((p) => p[0] === c)
-        return hit ? Number(hit[1]) : d
+      continue
+    }
+
+    if (section === 'BLOCKS' && code === '0') {
+      const kind = val
+      i += 2
+      const pairs = readPairs()
+      if (kind === 'BLOCK') {
+        const bn = getStr(pairs, '2', '')
+        activeBlockName = bn && !bn.startsWith('*') ? bn : null
+        activeBlockShapes = []
+      } else if (kind === 'ENDBLK') {
+        if (activeBlockName && activeBlockShapes.length && !getBlockDef(activeBlockName)) {
+          let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+          const grow = (x: number, y: number) => {
+            if (x < minX) minX = x; if (y < minY) minY = y
+            if (x > maxX) maxX = x; if (y > maxY) maxY = y
+          }
+          for (const sh of activeBlockShapes) {
+            if (sh.kind === 'line') { grow(sh.x1 ?? 0, sh.y1 ?? 0); grow(sh.x2 ?? 0, sh.y2 ?? 0) }
+            else if (sh.kind === 'circle' || sh.kind === 'arc') { grow((sh.cx ?? 0) - (sh.r ?? 0), (sh.cy ?? 0) - (sh.r ?? 0)); grow((sh.cx ?? 0) + (sh.r ?? 0), (sh.cy ?? 0) + (sh.r ?? 0)) }
+            else if (sh.kind === 'rect') { grow(sh.x ?? 0, sh.y ?? 0); grow((sh.x ?? 0) + (sh.w ?? 0), (sh.y ?? 0) + (sh.h ?? 0)) }
+          }
+          customBlocks[activeBlockName] = {
+            name: activeBlockName,
+            category: 'Imported',
+            defaultLayer: '0',
+            defaultColor: '#e2e8f0',
+            w: Number.isFinite(minX) ? Math.max(0.5, maxX - minX) : 1,
+            h: Number.isFinite(minY) ? Math.max(0.5, maxY - minY) : 1,
+            shapes: activeBlockShapes,
+          }
+        }
+        activeBlockName = null
+        activeBlockShapes = []
+      } else if (activeBlockName) {
+        if (kind === 'LINE') activeBlockShapes.push({ kind: 'line', x1: getNum(pairs, '10'), y1: getNum(pairs, '20'), x2: getNum(pairs, '11'), y2: getNum(pairs, '21') })
+        else if (kind === 'CIRCLE') activeBlockShapes.push({ kind: 'circle', cx: getNum(pairs, '10'), cy: getNum(pairs, '20'), r: getNum(pairs, '40', 0.5) })
+        else if (kind === 'ARC') activeBlockShapes.push({ kind: 'arc', cx: getNum(pairs, '10'), cy: getNum(pairs, '20'), r: getNum(pairs, '40', 0.5), startDeg: getNum(pairs, '50', 0), endDeg: getNum(pairs, '51', 90) })
       }
-      const getStr = (c: string, d = '') => pairs.find((p) => p[0] === c)?.[1] ?? d
-      const layerId = layerIdByName(getStr('8', '0'))
+      continue
+    }
+
+    if (section === 'ENTITIES' && code === '0') {
+      const kind = val
+      i += 2
+      const pairs = readPairs()
+      const layerId = layerIdByName(getStr(pairs, '8', '0'))
       const common = {
         id: nextId('imp'),
         layerId,
@@ -309,29 +616,116 @@ export function importDxfText(content: string, existingLayers: CadLayer[]): CadE
         material: 'ByLayer',
         thickness: layerId === 'walls' ? 2.85 : 0,
       }
+
       if (kind === 'LINE') {
-        entities.push({ ...common, type: 'line', x: get('10'), y: get('20'), x2: get('11'), y2: get('21') })
+        entities.push({ ...common, type: 'line', x: getNum(pairs, '10'), y: getNum(pairs, '20'), x2: getNum(pairs, '11'), y2: getNum(pairs, '21') })
       } else if (kind === 'CIRCLE') {
-        entities.push({ ...common, type: 'circle', x: get('10'), y: get('20'), r: Math.max(0.05, get('40', 0.5)) })
-      } else if (kind === 'TEXT') {
-        entities.push({ ...common, type: 'text', x: get('10'), y: get('20'), fontSize: Math.max(0.15, get('40', 0.3)), text: getStr('1', '') })
+        entities.push({ ...common, type: 'circle', x: getNum(pairs, '10'), y: getNum(pairs, '20'), r: Math.max(0.05, getNum(pairs, '40', 0.5)) })
+      } else if (kind === 'ARC') {
+        entities.push({
+          ...common, type: 'arc',
+          x: getNum(pairs, '10'), y: getNum(pairs, '20'),
+          r: Math.max(0.05, getNum(pairs, '40', 0.5)),
+          startAngle: (getNum(pairs, '50', 0) * Math.PI) / 180,
+          endAngle: (getNum(pairs, '51', 90) * Math.PI) / 180,
+        })
+      } else if (kind === 'ELLIPSE') {
+        const mx = getNum(pairs, '11', 1), my = getNum(pairs, '21', 0)
+        const maj = Math.hypot(mx, my) || 1
+        const ratio = Math.max(0.01, getNum(pairs, '40', 0.5))
+        entities.push({
+          ...common, type: 'ellipse',
+          x: getNum(pairs, '10'), y: getNum(pairs, '20'),
+          rx: Math.abs(mx) >= Math.abs(my) ? maj : maj * ratio,
+          ry: Math.abs(mx) >= Math.abs(my) ? maj * ratio : maj,
+        })
+      } else if (kind === 'SPLINE') {
+        const pts: Vec2[] = []
+        for (let k = 0; k < pairs.length; k++) {
+          if (pairs[k][0] === '11') {
+            pts.push({ x: Number(pairs[k][1]), y: pairs[k + 1]?.[0] === '21' ? Number(pairs[k + 1][1]) : 0 })
+          }
+        }
+        if (pts.length >= 2) entities.push({ ...common, type: 'spline', points: pts, closed: (getNum(pairs, '70', 0) & 1) === 1 })
+      } else if (kind === 'TEXT' || kind === 'MTEXT') {
+        entities.push({ ...common, type: 'text', x: getNum(pairs, '10'), y: getNum(pairs, '20'), fontSize: Math.max(0.15, getNum(pairs, '40', 0.3)), text: getStr(pairs, '1', '') })
+      } else if (kind === 'POINT') {
+        entities.push({ ...common, type: 'point', x: getNum(pairs, '10'), y: getNum(pairs, '20') })
       } else if (kind === 'LWPOLYLINE') {
-        const pts: { x: number; y: number }[] = []
+        const pts: Vec2[] = []
+        const bulges: number[] = []
         for (let k = 0; k < pairs.length; k++) {
           if (pairs[k][0] === '10') {
             const x = Number(pairs[k][1])
-            const nextY = pairs[k + 1]?.[0] === '20' ? Number(pairs[k + 1][1]) : 0
-            pts.push({ x, y: nextY })
+            const y = pairs[k + 1]?.[0] === '20' ? Number(pairs[k + 1][1]) : 0
+            pts.push({ x, y })
+            let b = 0
+            for (let m = k + 2; m < Math.min(k + 5, pairs.length) && pairs[m][0] !== '10'; m++) {
+              if (pairs[m][0] === '42') { b = Number(pairs[m][1]); break }
+            }
+            bulges.push(b)
           }
         }
         if (pts.length >= 2) {
-          const closed = (get('70', 0) & 1) === 1
-          entities.push({ ...common, type: 'polyline', points: pts, closed })
+          const closed = (getNum(pairs, '70', 0) & 1) === 1
+          const hasBulges = bulges.some((b) => Math.abs(b) > BULGE_TOL)
+          entities.push({ ...common, type: 'polyline', points: pts, bulges: hasBulges ? bulges : undefined, closed })
+        }
+      } else if (kind === 'INSERT') {
+        const ins: CadEntity = {
+          ...common, type: 'block',
+          blockName: getStr(pairs, '2', 'BLOCK'),
+          x: getNum(pairs, '10'), y: getNum(pairs, '20'),
+          scale: getNum(pairs, '41', 1) || 1,
+          rotation: (getNum(pairs, '50', 0) * Math.PI) / 180,
+          label: getStr(pairs, '2', 'BLOCK'),
+        }
+        entities.push(ins)
+        lastInsert = ins
+      } else if (kind === 'ATTRIB' && lastInsert) {
+        const tag = getStr(pairs, '2', '')
+        const valStr = getStr(pairs, '1', '')
+        if (tag) lastInsert.attribs = { ...(lastInsert.attribs ?? {}), [tag]: valStr }
+      } else if (kind === 'SEQEND') {
+        lastInsert = null
+      } else if (kind === 'HATCH') {
+        const patName = getStr(pairs, '2', 'ansi31').toLowerCase()
+        const solidFlag = getNum(pairs, '70', 0) === 1
+        const angle = getNum(pairs, '52', 0)
+        const scale = getNum(pairs, '41', 1) || 1
+        const loops: Vec2[][] = []
+        let curLoop: Vec2[] | null = null
+        for (let k = 0; k < pairs.length; k++) {
+          const [pc, pv] = pairs[k]
+          if (pc === '93') {
+            if (curLoop && curLoop.length >= 3) loops.push(curLoop)
+            curLoop = []
+          } else if (pc === '10' && curLoop !== null) {
+            const yVal = pairs[k + 1]?.[0] === '20' ? Number(pairs[k + 1][1]) : 0
+            curLoop.push({ x: Number(pv), y: yVal })
+          }
+        }
+        if (curLoop && curLoop.length >= 3) loops.push(curLoop)
+        if (loops.length) {
+          const outer = loops[0]
+          const holes = loops.slice(1)
+          const mom = computeCompositeMoments(outer, holes)
+          entities.push({
+            ...common, type: 'hatch', layerId: layerId === '0' ? 'hatch' : layerId,
+            points: outer, holes: holes.length ? holes : undefined, closed: true,
+            hatchPattern: (solidFlag ? 'solid' : patName) as CadEntity['hatchPattern'],
+            hatchAngle: angle, hatchScale: scale,
+            hatchArea: mom.area, hatchCentroid: mom.centroid, hatchInertia: mom.inertia,
+          })
         }
       }
       continue
     }
     i += 2
   }
-  return entities
+  return { entities, customBlocks, units }
+}
+
+export function importDxfText(content: string, existingLayers: CadLayer[]): CadEntity[] {
+  return importDxfFull(content, existingLayers).entities
 }

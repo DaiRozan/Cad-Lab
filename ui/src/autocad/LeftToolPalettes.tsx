@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { blockArcPath, getBlockDef } from './blocks'
+import { CadIcon, type CadIconName } from './CadIcons'
 import type { CadTool } from './types'
 
 export type HatchSwatch = 'concrete' | 'brick' | 'steel'
@@ -103,37 +104,37 @@ export default function LeftToolPalettes({
   ].filter((h) => matches(h.label)) as { id: HatchSwatch; label: string }[]
 
   const dimensions = ([
-    { tool: 'dimension', label: 'Linear', icon: '↔' },
-    { tool: 'dim_aligned', label: 'Aligned', icon: '⤢' },
-    { tool: 'dim_angular', label: 'Angular', icon: '∠' },
-  ] as { tool: CadTool; label: string; icon: string }[]).filter((d) => matches(d.label))
+    { tool: 'dimension', label: 'Linear', icon: 'dimension' },
+    { tool: 'dim_aligned', label: 'Aligned', icon: 'dim_aligned' },
+    { tool: 'dim_angular', label: 'Angular', icon: 'dim_angular' },
+  ] as { tool: CadTool; label: string; icon: CadIconName }[]).filter((d) => matches(d.label))
 
   const drawTools = ([
-    { tool: 'line', label: 'Line', icon: '╱' },
-    { tool: 'polyline', label: 'Polyline', icon: '⌇' },
-    { tool: 'circle', label: 'Circle', icon: '◯' },
-    { tool: 'arc', label: 'Arc', icon: '⌒' },
-    { tool: 'rect', label: 'Rect', icon: '▭' },
-    { tool: 'spline', label: 'Spline', icon: '∿' },
-  ] as { tool: CadTool; label: string; icon: string }[]).filter((d) => matches(d.label))
+    { tool: 'line', label: 'Line', icon: 'line' },
+    { tool: 'polyline', label: 'Polyline', icon: 'polyline' },
+    { tool: 'circle', label: 'Circle', icon: 'circle' },
+    { tool: 'arc', label: 'Arc', icon: 'arc' },
+    { tool: 'rect', label: 'Rect', icon: 'rect' },
+    { tool: 'spline', label: 'Spline', icon: 'spline' },
+  ] as { tool: CadTool; label: string; icon: CadIconName }[]).filter((d) => matches(d.label))
 
   const modifyTools = ([
-    { tool: 'move', label: 'Move', icon: '✢' },
-    { tool: 'copy', label: 'Copy', icon: '⧉' },
-    { tool: 'rotate', label: 'Rotate', icon: '↻' },
-    { tool: 'scale', label: 'Scale', icon: '⤢' },
-    { tool: 'trim', label: 'Trim', icon: '✂' },
-    { tool: 'extend', label: 'Extend', icon: '⇥' },
-    { tool: 'fillet', label: 'Fillet', icon: '╭' },
-    { tool: 'chamfer', label: 'Chamfer', icon: '⟋' },
-  ] as { tool: CadTool; label: string; icon: string }[]).filter((d) => matches(d.label))
+    { tool: 'move', label: 'Move', icon: 'move' },
+    { tool: 'copy', label: 'Copy', icon: 'copy' },
+    { tool: 'rotate', label: 'Rotate', icon: 'rotate' },
+    { tool: 'scale', label: 'Scale', icon: 'scale' },
+    { tool: 'trim', label: 'Trim', icon: 'trim' },
+    { tool: 'extend', label: 'Extend', icon: 'extend' },
+    { tool: 'fillet', label: 'Fillet', icon: 'fillet' },
+    { tool: 'chamfer', label: 'Chamfer', icon: 'chamfer' },
+  ] as { tool: CadTool; label: string; icon: CadIconName }[]).filter((d) => matches(d.label))
 
   const otherTools = ([
-    { tool: 'text', label: 'Text', icon: 'A' },
-    { tool: 'leader', label: 'Leader', icon: '↗' },
-    { tool: 'revcloud', label: 'RevCloud', icon: '☁' },
-    { tool: 'table', label: 'Table', icon: '▦' },
-  ] as { tool: CadTool; label: string; icon: string }[]).filter((d) => matches(d.label))
+    { tool: 'text', label: 'Text', icon: 'text' },
+    { tool: 'leader', label: 'Leader', icon: 'leader' },
+    { tool: 'revcloud', label: 'RevCloud', icon: 'revcloud' },
+    { tool: 'table', label: 'Table', icon: 'table' },
+  ] as { tool: CadTool; label: string; icon: CadIconName }[]).filter((d) => matches(d.label))
 
   const SectionHead = ({ name }: { name: string }) => (
     <button
@@ -152,23 +153,23 @@ export default function LeftToolPalettes({
       type="button"
       title={label}
       onClick={onClick}
-      className={`flex flex-col items-center justify-center gap-0.5 rounded border px-1 py-1.5 text-[8.5px] leading-tight transition ${
+      className={`flex min-w-0 flex-col items-center justify-center gap-1 rounded border px-1 py-1.5 text-[9px] leading-tight transition ${
         active
           ? 'border-[#3b82f6] bg-[#1e3a5f] text-white'
           : 'border-transparent bg-[#101520]/60 text-[#cbd5e1] hover:border-[#2e3a52] hover:bg-[#192130] hover:text-white'
       }`}
     >
-      <span className="text-[13px] leading-none">{icon}</span>
+      <span className="grid place-items-center leading-none">{icon}</span>
       <span className="max-w-full truncate">{label}</span>
     </button>
   )
 
   return (
-    <aside className="hidden w-[204px] shrink-0 flex-col border-r border-[#273041] bg-[#131823] text-[10.5px] md:flex">
-      <div className="flex items-center justify-between border-b border-[#242c3c] px-2.5 py-1.5 text-xs font-semibold text-[#e6ecf5]">
+    <aside className="hidden w-[196px] shrink-0 flex-col border-r border-[#273041] bg-[#131823] text-[10.5px] md:flex">
+      <div className="flex h-7 shrink-0 items-center justify-between border-b border-[#242c3c] px-2.5 text-[11px] font-semibold text-[#e6ecf5]">
         <span>Tool Palettes</span>
         {onCollapse && (
-          <button type="button" onClick={onCollapse} title="Collapse Tool Palettes" className="text-[#8892a6] hover:text-white">
+          <button type="button" onClick={onCollapse} title="Collapse Tool Palettes" className="rounded px-1 text-[#8892a6] hover:bg-[#1e2636] hover:text-white">
             ×
           </button>
         )}
@@ -219,7 +220,7 @@ export default function LeftToolPalettes({
           <div>
             <SectionHead name="Symbols" />
             {open.Symbols && (
-              <div className="grid grid-cols-4 gap-1 pb-1">
+              <div className="grid grid-cols-2 gap-1 pb-1">
                 {symbols.map((name) =>
                   tileBtn(
                     activeTool === 'block_place' && activeBlock === name,
@@ -263,7 +264,7 @@ export default function LeftToolPalettes({
             <SectionHead name="Dimensions" />
             {open.Dimensions && (
               <div className="grid grid-cols-3 gap-1 pb-1">
-                {dimensions.map((d) => tileBtn(activeTool === d.tool, () => onSelectTool(d.tool), d.icon, d.label))}
+                {dimensions.map((d) => tileBtn(activeTool === d.tool, () => onSelectTool(d.tool), <CadIcon name={d.icon} size={18} />, d.label))}
               </div>
             )}
           </div>
@@ -273,8 +274,8 @@ export default function LeftToolPalettes({
           <div>
             <SectionHead name="Draw" />
             {open.Draw && (
-              <div className="grid grid-cols-4 gap-1 pb-1">
-                {drawTools.map((d) => tileBtn(activeTool === d.tool, () => onSelectTool(d.tool), d.icon, d.label))}
+              <div className="grid grid-cols-3 gap-1 pb-1">
+                {drawTools.map((d) => tileBtn(activeTool === d.tool, () => onSelectTool(d.tool), <CadIcon name={d.icon} size={18} />, d.label))}
               </div>
             )}
           </div>
@@ -284,8 +285,8 @@ export default function LeftToolPalettes({
           <div>
             <SectionHead name="Modify" />
             {open.Modify && (
-              <div className="grid grid-cols-4 gap-1 pb-1">
-                {modifyTools.map((d) => tileBtn(activeTool === d.tool, () => onSelectTool(d.tool), d.icon, d.label))}
+              <div className="grid grid-cols-3 gap-1 pb-1">
+                {modifyTools.map((d) => tileBtn(activeTool === d.tool, () => onSelectTool(d.tool), <CadIcon name={d.icon} size={18} />, d.label))}
               </div>
             )}
           </div>
@@ -295,8 +296,8 @@ export default function LeftToolPalettes({
           <div>
             <SectionHead name="Others" />
             {open.Others && (
-              <div className="grid grid-cols-4 gap-1 pb-1">
-                {otherTools.map((d) => tileBtn(activeTool === d.tool, () => onSelectTool(d.tool), d.icon, d.label))}
+              <div className="grid grid-cols-3 gap-1 pb-1">
+                {otherTools.map((d) => tileBtn(activeTool === d.tool, () => onSelectTool(d.tool), <CadIcon name={d.icon} size={18} />, d.label))}
               </div>
             )}
           </div>

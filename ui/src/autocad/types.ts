@@ -38,6 +38,7 @@ export type CadTool =
   | 'block_place'
   | 'matchprop'
   | 'group'
+  | 'copyguided'
   | 'pan'
 
 export type EntityType =
@@ -112,6 +113,42 @@ export interface DimensionStyle {
   extOffset: number
 }
 
+export interface CustomBlockShape {
+  kind: 'rect' | 'circle' | 'line' | 'arc'
+  x?: number
+  y?: number
+  w?: number
+  h?: number
+  cx?: number
+  cy?: number
+  r?: number
+  x1?: number
+  y1?: number
+  x2?: number
+  y2?: number
+  startDeg?: number
+  endDeg?: number
+  fill?: string
+  stroke?: string
+  dashed?: boolean
+}
+
+export interface CustomBlockRecord {
+  name: string
+  category: string
+  defaultLayer: string
+  defaultColor: string
+  w: number
+  h: number
+  shapes: CustomBlockShape[]
+}
+
+export interface HatchInertia {
+  ixx: number
+  iyy: number
+  ixy: number
+}
+
 export interface CadEntity {
   id: string
   type: EntityType
@@ -139,26 +176,145 @@ export interface CadEntity {
   startAngle?: number // radians
   endAngle?: number // radians
   points?: Vec2[]
+  bulges?: number[] // DXF LWPOLYLINE group code 42 per vertex (tan(sweep/4))
+  holes?: Vec2[][] // inner island loops for even-odd HATCH
   closed?: boolean
   text?: string
   fontSize?: number
   dimStyleId?: string
   dimOffset?: number
   blockName?: string
+  attribs?: Record<string, string> // DXF INSERT/ATTRIB metadata tags
+  visibilityState?: string // Dynamic block visibility state (e.g. Open 90°, Closed)
   rotation?: number // radians
   scale?: number
-  hatchPattern?: 'solid' | 'angle' | 'ansi31' | 'ansi32' | 'ansi33' | 'ansi34' | 'grid' | 'dots' | 'concrete' | 'brick' | 'steel' | 'gradient'
+  hatchPattern?: 'solid' | 'angle' | 'ansi31' | 'ansi32' | 'ansi33' | 'ansi34' | 'grid' | 'dots' | 'concrete' | 'brick' | 'steel' | 'gradient' | 'honey' | 'ar-sand' | 'cross'
   hatchAngle?: number
   hatchScale?: number
   hatchColor?: string
   hatchColor2?: string
+  hatchLines?: { x1: number; y1: number; x2: number; y2: number }[]
+  hatchArea?: number
+  hatchCentroid?: Vec2
+  hatchInertia?: HatchInertia
+  annotative?: boolean // auto-scales text/dimension size to paper-space viewport scale
   cornerRadius?: number
   label?: string
 }
 
+export interface PlotStylePen {
+  key: string // ACI color key (e.g. '1'..'8') for CTB, or style name (e.g. 'Heavy Cut') for STB
+  label: string
+  plotColor: string // hex or 'UseObject'
+  lineweightMm: number
+  screeningPct: number // 10..100 opacity percentage
+}
+
+export interface PlotStyleTable {
+  id: string
+  name: string
+  mode: 'ctb' | 'stb'
+  pens: PlotStylePen[]
+}
+
+export interface PaperViewport {
+  id: string
+  title: string
+  xMm: number
+  yMm: number
+  wMm: number
+  hMm: number
+  centerWorld: Vec2
+  scaleDenom: number // e.g. 100 means 1:100, 50 means 1:50
+  locked: boolean
+  frozenLayerIds: string[]
+}
+
+export interface SheetMeta {
+  layout: 'Layout1' | 'Layout2'
+  sheetCode: string
+  sheetTitle: string
+  projectName: string
+  drawnBy: string
+  revision: string
+  dateStr: string
+  paperSize: 'ISO A4' | 'ISO A3' | 'ISO A2' | 'ISO A1'
+  viewports: PaperViewport[]
+}
+
 export interface SnapResult {
   point: Vec2
-  kind: 'endpoint' | 'midpoint' | 'center' | 'quadrant' | 'intersection' | 'grid'
+  kind:
+    | 'endpoint'
+    | 'midpoint'
+    | 'center'
+    | 'quadrant'
+    | 'intersection'
+    | 'perpendicular'
+    | 'tangent'
+    | 'nearest'
+    | 'extension'
+    | 'grid'
+  entityId?: string
+  otherEntityId?: string
+  guideLine?: { a: Vec2; b: Vec2; label?: string }
+}
+
+export interface EntityDelta {
+  id: string
+  before: CadEntity | null
+  after: CadEntity | null
+}
+
+export interface LayerDelta {
+  id: string
+  before: CadLayer | null
+  after: CadLayer | null
+}
+
+export interface DimStyleDelta {
+  id: string
+  before: DimensionStyle | null
+  after: DimensionStyle | null
+}
+
+export type TransactionKind = 'geometry' | 'layer' | 'dimstyle' | 'block' | 'setting' | 'batch'
+
+export interface CadTransaction {
+  id: number
+  kind: TransactionKind
+  label: string
+  timestamp: string
+  entityDeltas: EntityDelta[]
+  layerDeltas: LayerDelta[]
+  dimStyleDeltas: DimStyleDelta[]
+  addedCount: number
+  modifiedCount: number
+  deletedCount: number
+}
+
+export type SketchConstraintType =
+  | 'coincident'
+  | 'horizontal'
+  | 'vertical'
+  | 'parallel'
+  | 'perpendicular'
+  | 'equal'
+  | 'distance'
+  | 'radius'
+  | 'angle'
+  | 'fix'
+
+export interface SketchConstraint {
+  id: string
+  type: SketchConstraintType
+  a: string
+  b?: string
+  aEnd?: 'start' | 'end'
+  bEnd?: 'start' | 'end'
+  value?: number
+  fixPoint?: Vec2
+  label?: string
 }
 
 export interface XRefItem {
@@ -168,6 +324,8 @@ export interface XRefItem {
   visible: boolean
   entityCount: number
   opacity: number
+  entities?: CadEntity[]
+  loadedAt?: string
 }
 
 export interface CadDocument {
@@ -185,8 +343,15 @@ export interface CadDocument {
   layout: 'Model' | 'Layout1' | 'Layout2'
   activeSheetId: string
   xrefs: XRefItem[]
+  constraints?: SketchConstraint[]
+  customBlocks?: Record<string, CustomBlockRecord>
+  plotStyleName?: string
+  customPlotTables?: Record<string, PlotStyleTable>
+  layoutsMeta?: Partial<Record<'Layout1' | 'Layout2', SheetMeta>>
   historyPast: CadEntity[][]
   historyFuture: CadEntity[][]
+  txPast?: CadTransaction[]
+  txFuture?: CadTransaction[]
 }
 
 export interface DraftingSettings {
@@ -195,6 +360,8 @@ export interface DraftingSettings {
   ortho: boolean
   polar: boolean
   osnap: boolean
+  osnapMask?: number
+  snapMiddlePoints?: number
   lwDisplay: boolean
   gridStep: number
   snapStep: number
@@ -207,7 +374,7 @@ export interface PlotSettings {
   plotArea: 'Extents' | 'Display'
   fitToPaper: boolean
   scale: string
-  plotStyle: 'monochrome.ctb' | 'acad.ctb'
+  plotStyle: string
 }
 
 export interface SheetInfo {

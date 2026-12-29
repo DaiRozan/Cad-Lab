@@ -457,6 +457,7 @@ export function explodeEntity(e: CadEntity): CadEntity[] {
 }
 
 export function entityArea(e: CadEntity): number {
+  if (e.type === 'hatch' && typeof e.hatchArea === 'number' && Number.isFinite(e.hatchArea)) return e.hatchArea
   if (e.type === 'rect') return Math.abs((e.w ?? 0) * (e.h ?? 0))
   if (e.type === 'circle') return Math.PI * (e.r ?? 0) ** 2
   if (e.type === 'ellipse') return Math.PI * (e.rx ?? 0) * (e.ry ?? 0)

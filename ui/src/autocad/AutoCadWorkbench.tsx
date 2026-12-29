@@ -2,11 +2,27 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { aiEditCadElement, aiGenerateCadEntities, getPreset, isAiReady, loadAiConfig, type AiConfig } from '../ai/aiProviders'
 import AiSettingsModal from '../ai/AiSettingsModal'
 import { blockArcPath, getBlockDef } from './blocks'
+import { runBlockify } from './blockify'
+import { runJsMacro, runLispLite } from './cadScript'
 import { DesignCenterDialog, DimensionStyleDialog, HatchGradientDialog, InputPromptDialog, InsertBlockDialog } from './CadDialogs'
+import { CadIcon, type CadIconName } from './CadIcons'
 import CadViewport3D from './CadViewport3D'
 import { COMMAND_ALIASES, COMMAND_HELP, parseCoordInput } from './commands'
-import { exportDocToDxf, exportDocToSvg, importDxfText } from './dxfIO'
+import { constraintAnchorPoint, solveSketchConstraints, type SolveReport } from './constraintSolver'
+import { applyGuidedCopyWithBreak, computeGuidedPlacement, extractGuideForSources, type GuidedPlacement } from './copyGuided'
+import { getPlotTable, listPlotTables } from './ctb'
+import { buildBomSchedule, type BomRow } from './dynamicBlocks'
+import { exportDocToDxf, exportDocToSvg, importDxfFull } from './dxfIO'
+import { buildHatchSvgPath, createHatchAtPoint } from './hatchEngine'
 import { formatSavedTime, loadAutosaveDesktop, loadAutosaveSync, saveAutosave } from './localPersistence'
+import MouseGestures, { DEFAULT_GESTURES, GESTURE_DEAD_ZONE_PX, resolveGestureIndex } from './MouseGestures'
+import { BomScheduleDialog, ConstraintsDrawer, MacroConsoleDialog, XrefManagerDialog } from './P3Panels'
+import { buildBatchPublishHtml, computeViewportWorldBox, getSheetMeta } from './paperSpace'
+import PaperSpaceView from './PaperSpaceView'
+import { parsePatText, type CompiledPat } from './patParser'
+import PlotStyleEditor from './PlotStyleEditor'
+import QuadCursor, { type QuadAction } from './QuadCursor'
+import { detachXref, parseXrefFileContent, setXrefOpacity, toggleXrefVisibility } from './xrefEngine'
 import {
   applyOrthoPolar,
   auditDrawing,
@@ -22,13 +38,10 @@ import {
   entityBBox,
   entityLength,
   explodeEntity,
-  extendLineToNearest,
-  findSnap,
   formatFeetInches,
   hitTestEntity,
   mirrorEntity,
   nextId,
-  offsetEntity,
   polygonPoints,
   resolveColor,
   resolveLinetype,
@@ -36,10 +49,14 @@ import {
   rotateEntity,
   scaleEntity,
   translateEntity,
-  trimLineAtIntersections,
 } from './geometry'
 import LeftToolPalettes, { type HatchSwatch } from './LeftToolPalettes'
+import { buildArrayEntities, chamferTwoEntities, extendEntityToNearest, filletTwoEntities, offsetEntityPro, powerTrimSweep, trimEntityAtIntersections } from './modifyTools'
+import { ActivityHistoryPopover, DEFAULT_MODIFY_STATE, ModifyToolBar, OsnapSettingsPopover, type ModifyBarState } from './P0Overlays'
 import RightDockPanels from './RightDockPanels'
+import { DEFAULT_OSNAP_MASK, findSnapPro, normalizeAngle } from './snapEngine'
+import { CadSpatialIndex } from './spatialIndex'
+import { commitDimStyleTransaction, commitEntityTransaction, commitLayerTransaction, redoTransaction, undoTransaction } from './transactions'
 import UpdateButton, { type UpdateInfo, type UpdateProgress } from './UpdateButton'
 import {
   PAPER_SIZES_MM,
@@ -50,6 +67,8 @@ import {
   type DraftingSettings,
   type PlotSettings,
   type RibbonTab,
+  type SketchConstraint,
+  type SketchConstraintType,
   type SnapResult,
   type Vec2,
   type VisualStyle,
@@ -119,6 +138,7 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
   activeIdRef.current = activeDocId
 
   const [ribbonTab, setRibbonTab] = useState<RibbonTab>('Home')
+  const [ribbonCollapsed, setRibbonCollapsed] = useState(false)
   const [showLeftPalette, setShowLeftPalette] = useState(true)
   const [showPlotModal, setShowPlotModal] = useState(false)
   const [showHatchDlg, setShowHatchDlg] = useState(false)
@@ -149,10 +169,60 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
     ortho: false,
     polar: true,
     osnap: true,
+    osnapMask: DEFAULT_OSNAP_MASK,
+    snapMiddlePoints: 1,
     lwDisplay: true,
     gridStep: 2,
     snapStep: 0.5,
   })
+  const [showOsnapPop, setShowOsnapPop] = useState(false)
+  const [showHistPop, setShowHistPop] = useState(false)
+  const [showCtbEditor, setShowCtbEditor] = useState(false)
+  const [showConstraintsDlg, setShowConstraintsDlg] = useState(false)
+  const [showMacroDlg, setShowMacroDlg] = useState(false)
+  const [showXrefDlg, setShowXrefDlg] = useState(false)
+  const [showBomDlg, setShowBomDlg] = useState(false)
+  const [lastSolveState, setLastSolveState] = useState<{ docId: string; report: SolveReport } | null>(null)
+  const [gesturesEnabled, setGesturesEnabled] = useState(true)
+  const [gestureWheel, setGestureWheel] = useState<{ ox: number; oy: number; cx: number; cy: number } | null>(null)
+  const rightGestureRef = useRef<{ ox: number; oy: number; active: boolean } | null>(null)
+  const [guidedState, setGuidedState] = useState<{ sourceIds: string[]; sourceAngle: number; autoBreak: boolean } | null>(null)
+  const [guidedPreview, setGuidedPreview] = useState<GuidedPlacement | null>(null)
+  const [quadEnabled, setQuadEnabled] = useState(true)
+  const [quadTarget, setQuadTarget] = useState<{ entityId: string; x: number; y: number } | null>(null)
+  const quadTimerRef = useRef<number | null>(null)
+  const [customPatLib, setCustomPatLib] = useState<Record<string, CompiledPat>>({})
+  const patInputRef = useRef<HTMLInputElement | null>(null)
+  const [modifyState, setModifyState] = useState<ModifyBarState>(DEFAULT_MODIFY_STATE)
+  const [pairPick, setPairPick] = useState<{ id: string; pt: Vec2 } | null>(null)
+  const [shiftHeld, setShiftHeld] = useState(false)
+  const [trimTrail, setTrimTrail] = useState<Vec2[]>([])
+  const trimDragRef = useRef<{ active: boolean; lastPt: Vec2; startEntities: CadEntity[]; liveEntities: CadEntity[]; count: number; extendMode: boolean } | null>(null)
+  const gripStartEntitiesRef = useRef<CadEntity[] | null>(null)
+  const spatialIndexRef = useRef<CadSpatialIndex>(new CadSpatialIndex())
+  const entityMapRef = useRef<Map<string, CadEntity>>(new Map())
+
+  // Keep R-Tree spatial index & entity lookup map synchronized with active document
+  useMemo(() => {
+    const map = new Map<string, CadEntity>()
+    for (const e of doc.entities) map.set(e.id, e)
+    entityMapRef.current = map
+    spatialIndexRef.current.bulkLoad(doc.entities)
+  }, [doc.entities])
+
+  const findTopHit = useCallback(
+    (pt: Vec2, tol: number): CadEntity | null => {
+      const hitIds = spatialIndexRef.current.searchRadius(pt, tol * 1.4)
+      if (!hitIds.size) return null
+      for (let i = doc.entities.length - 1; i >= 0; i--) {
+        const ent = doc.entities[i]
+        if (!hitIds.has(ent.id)) continue
+        if (hitTestEntity(ent, pt, tol)) return ent
+      }
+      return null
+    },
+    [doc.entities],
+  )
 
   const [plot, setPlot] = useState<PlotSettings>({
     printer: 'pdf',
@@ -228,43 +298,26 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
 
   const commitEntities = useCallback(
     (nextEntities: CadEntity[], logMsg?: string) => {
-      updateDoc((d) => ({
-        ...d,
-        dirty: true,
-        historyPast: [...d.historyPast.slice(-49), d.entities],
-        historyFuture: [],
-        entities: nextEntities,
-      }))
+      const label = logMsg ? logMsg.split(/[:—(]/)[0].trim().slice(0, 48) : 'Edit'
+      updateDoc((d) => commitEntityTransaction(d, nextEntities, label || 'Edit').doc)
       if (logMsg) pushLog(logMsg)
     },
     [updateDoc, pushLog],
   )
 
   const handleUndo = useCallback(() => {
-    if (!doc.historyPast.length) return pushLog('Nothing to undo.')
-    const prev = doc.historyPast[doc.historyPast.length - 1]
-    updateDoc((d) => ({
-      ...d,
-      entities: prev,
-      dirty: true,
-      historyPast: d.historyPast.slice(0, -1),
-      historyFuture: [d.entities, ...d.historyFuture.slice(0, 49)],
-    }))
-    pushLog('Command: UNDO')
-  }, [doc.historyPast, updateDoc, pushLog])
+    const res = undoTransaction(doc)
+    if (!res.tx && res.summary === 'Nothing to undo.') return pushLog(res.summary)
+    updateDoc(() => res.doc)
+    pushLog(res.summary)
+  }, [doc, updateDoc, pushLog])
 
   const handleRedo = useCallback(() => {
-    if (!doc.historyFuture.length) return pushLog('Nothing to redo.')
-    const next = doc.historyFuture[0]
-    updateDoc((d) => ({
-      ...d,
-      entities: next,
-      dirty: true,
-      historyPast: [...d.historyPast.slice(-49), d.entities],
-      historyFuture: d.historyFuture.slice(1),
-    }))
-    pushLog('Command: REDO')
-  }, [doc.historyFuture, updateDoc, pushLog])
+    const res = redoTransaction(doc)
+    if (!res.tx && res.summary === 'Nothing to redo.') return pushLog(res.summary)
+    updateDoc(() => res.doc)
+    pushLog(res.summary)
+  }, [doc, updateDoc, pushLog])
 
   const handleZoomExtents = useCallback(() => {
     const b = drawingBBox(doc.entities)
@@ -294,7 +347,16 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
   const handleSaveFile = useCallback(
     async (forceSaveAs = false) => {
       const content = JSON.stringify(
-        { format: 'cadlab-2026-v4', name: doc.name, units: doc.units, layers: doc.layers, dimStyles: doc.dimStyles, entities: doc.entities },
+        {
+          format: 'cadlab-2026-v4',
+          name: doc.name,
+          units: doc.units,
+          layers: doc.layers,
+          dimStyles: doc.dimStyles,
+          entities: doc.entities,
+          constraints: doc.constraints,
+          customBlocks: doc.customBlocks,
+        },
         null,
         2,
       )
@@ -348,11 +410,18 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
     (name: string, content: string, path: string | null = null) => {
       try {
         if (name.toLowerCase().endsWith('.dxf')) {
-          const ents = importDxfText(content, doc.layers)
-          const nd = { ...createDocument(name.replace(/\.dxf$/i, ''), false), filePath: path, entities: ents }
+          const parsed = importDxfFull(content, doc.layers)
+          const nd: CadDocument = {
+            ...createDocument(name.replace(/\.dxf$/i, ''), false),
+            filePath: path,
+            units: parsed.units ?? 'ft',
+            entities: parsed.entities,
+            customBlocks: Object.keys(parsed.customBlocks).length ? parsed.customBlocks : undefined,
+          }
           setDocs((p) => [...p, nd])
           setActiveDocId(nd.id)
-          pushLog(`Opened DXF "${name}" (${ents.length} entities).`)
+          const blkNote = Object.keys(parsed.customBlocks).length ? `, ${Object.keys(parsed.customBlocks).length} block(s)` : ''
+          pushLog(`Opened DXF "${name}" (${parsed.entities.length} entities${blkNote}).`)
           return
         }
         const data = JSON.parse(content) as Partial<CadDocument>
@@ -376,17 +445,43 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
     fileInputRef.current?.click()
   }, [loadOpenedText])
 
+  const activePlotTable = useMemo(() => getPlotTable(plot.plotStyle, doc.customPlotTables), [plot.plotStyle, doc.customPlotTables])
+
+  const handleBatchPublish = useCallback(() => {
+    const sheets = (['Layout1', 'Layout2'] as const).map((lt) => {
+      const meta = getSheetMeta(doc, lt)
+      const svgByViewport: Record<string, string> = {}
+      for (const vp of meta.viewports) {
+        svgByViewport[vp.id] = exportDocToSvg(doc, false, {
+          plotTable: activePlotTable,
+          frozenLayerIds: vp.frozenLayerIds,
+          viewBox: computeViewportWorldBox(vp, doc.units),
+          vpScaleDenom: vp.scaleDenom,
+        })
+      }
+      return { meta, svgByViewport }
+    })
+    const html = buildBatchPublishHtml(doc, sheets, activePlotTable)
+    const blob = new Blob([html], { type: 'text/html' })
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(blob)
+    a.download = `${doc.name}_SheetSet.html`
+    a.click()
+    URL.revokeObjectURL(a.href)
+    pushLog(`PUBLISH: exported ${sheets.length} sheet(s) (${activePlotTable.name}) as printable HTML bundle.`)
+  }, [doc, activePlotTable, pushLog])
+
   const handleExecutePlot = useCallback(async () => {
     if (plot.printer === 'dxf') return handleExportDxf()
     if (plot.printer === 'svg') {
-      const svg = exportDocToSvg(doc, plot.plotStyle === 'monochrome.ctb')
+      const svg = exportDocToSvg(doc, plot.plotStyle === 'monochrome.ctb', { plotTable: activePlotTable })
       const blob = new Blob([svg], { type: 'image/svg+xml' })
       const a = document.createElement('a')
       a.href = URL.createObjectURL(blob)
       a.download = `${doc.name}.svg`
       a.click()
       URL.revokeObjectURL(a.href)
-      pushLog(`Plotted ${doc.name}.svg (${plot.paperSize}).`)
+      pushLog(`Plotted ${doc.name}.svg (${plot.paperSize}, ${activePlotTable.name}).`)
       return
     }
     if (window.cadDesktop?.printToPdf) {
@@ -396,7 +491,7 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
     }
     window.print()
     pushLog('Opened browser Print / Save as PDF dialog.')
-  }, [plot, doc, handleExportDxf, pushLog])
+  }, [plot, doc, activePlotTable, handleExportDxf, pushLog])
 
   const handleCopyClipboard = useCallback(() => {
     const items = doc.entities.filter((e) => selectedIds.has(e.id))
@@ -567,15 +662,22 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Shift') setShiftHeld(true)
       const el = document.activeElement as HTMLElement | null
       const typing = el && (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable)
       if (e.key === 'F8') { e.preventDefault(); setSettings((s) => ({ ...s, ortho: !s.ortho })); return }
       if (e.key === 'F3') { e.preventDefault(); setSettings((s) => ({ ...s, osnap: !s.osnap })); return }
       if (e.key === 'Escape') {
-        setTool('select'); setDraftPoints([]); setActiveBlock(null); setInlineEdit(null); setShowPlotModal(false); setMarquee(null)
+        if (quadTimerRef.current) window.clearTimeout(quadTimerRef.current)
+        setQuadTarget(null)
+        setTool('select'); setDraftPoints([]); setActiveBlock(null); setInlineEdit(null); setShowPlotModal(false); setShowMacroDlg(false); setShowXrefDlg(false); setShowBomDlg(false); setShowConstraintsDlg(false); setMarquee(null); setPairPick(null); setTrimTrail([]); setShowOsnapPop(false); setShowHistPop(false); setGuidedState(null); setGuidedPreview(null); setGestureWheel(null); rightGestureRef.current = null
         return
       }
-      if (typing) return
+      if (typing) {
+        if (quadTimerRef.current) window.clearTimeout(quadTimerRef.current)
+        setQuadTarget(null)
+        return
+      }
       if (e.key === ' ') {
         e.preventDefault()
         if (tool !== 'select' && draftPoints.length > 0) {
@@ -596,8 +698,18 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') { e.preventDefault(); handlePasteClipboard() }
       else if (e.key === 'Delete' || e.key === 'Backspace') handleEraseSelected()
     }
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === 'Shift') setShiftHeld(false)
+    }
+    const onBlur = () => setShiftHeld(false)
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    window.addEventListener('keyup', onKeyUp)
+    window.addEventListener('blur', onBlur)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('keyup', onKeyUp)
+      window.removeEventListener('blur', onBlur)
+    }
   }, [tool, draftPoints.length, lastTool, pushLog, handleUndo, handleRedo, handleSaveFile, handleCopyClipboard, handlePasteClipboard, handleEraseSelected])
 
   const screenToWorld = useCallback(
@@ -660,53 +772,139 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
         return
       }
 
+      if (tool === 'copyguided') {
+        if (!guidedState) {
+          const picked = selectedIds.size > 0
+            ? doc.entities.filter((e) => selectedIds.has(e.id))
+            : (() => { const h = findTopHit(pt, 14 / cam.scale); return h ? [h] : [] })()
+          if (!picked.length) return pushLog('COPYGUIDED: click or select entity to copy with guide alignment.')
+          const { sourceAngle } = extractGuideForSources(picked, doc.entities)
+          setGuidedState({ sourceIds: picked.map((e) => e.id), sourceAngle, autoBreak: true })
+          setSelectedIds(new Set(picked.map((e) => e.id)))
+          pushLog(`COPYGUIDED: picked ${picked.length} object(s). Move near any wall/line to auto-align & break!`)
+          return
+        }
+        const sources = doc.entities.filter((e) => guidedState.sourceIds.includes(e.id))
+        const placement = computeGuidedPlacement(sources, guidedState.sourceAngle, pt, doc.entities, 2.8, spatialIndexRef.current)
+        const lockedIds = new Set(doc.layers.filter((l) => l.locked).map((l) => l.id))
+        const res = applyGuidedCopyWithBreak(doc.entities, placement, lockedIds, guidedState.autoBreak)
+        commitEntities(res.nextEntities, res.message)
+        return
+      }
+
       if (tool === 'hatch') {
-        const hit = [...doc.entities].reverse().find((e) => e.type === 'rect' && hitTestEntity(e, pt, 12 / cam.scale))
-        if (!hit) return pushLog('HATCH: click inside or on a rectangle.')
-        commitEntities(
-          doc.entities.map((e) => (e.id === hit.id ? { ...e, hatchPattern: activeHatch } : e)),
-          `HATCH (${activeHatch}) applied to ${hit.label ?? 'rectangle'}.`,
-        )
+        const res = createHatchAtPoint(pt, doc.entities, doc.layers, {
+          pattern: activeHatch,
+          layerId: 'hatch',
+          scale: 1.0,
+          angleDeg: 0,
+          customPatLib,
+        })
+        if (res.status === 'HATCH_OK' && res.entity) {
+          commitEntities([...doc.entities, res.entity], res.message)
+          return
+        }
+        // Fallback: if user clicked directly on a rectangle outline, apply hatch fill directly
+        const hit = findTopHit(pt, 12 / cam.scale)
+        if (hit && hit.type === 'rect') {
+          commitEntities(
+            doc.entities.map((e) => (e.id === hit.id ? { ...e, hatchPattern: activeHatch } : e)),
+            `HATCH (${activeHatch}) applied to ${hit.label ?? 'rectangle'}.`,
+          )
+          return
+        }
+        pushLog(res.message)
         return
       }
 
       if (['offset', 'array', 'fillet', 'chamfer', 'trim', 'extend'].includes(tool)) {
-        const hit = [...doc.entities].reverse().find((e) => hitTestEntity(e, pt, 14 / cam.scale))
+        const hit = findTopHit(pt, 14 / cam.scale)
+        const lockedIds = new Set(doc.layers.filter((l) => l.locked).map((l) => l.id))
+
+        if (tool === 'array' && modifyState.arrayMode === 'polar' && selectedIds.size > 0) {
+          const sources = doc.entities.filter((e) => selectedIds.has(e.id))
+          const res = buildArrayEntities(sources, {
+            mode: 'polar',
+            center: pt,
+            count: modifyState.arrayCount,
+            fillAngleDeg: modifyState.arrayFillDeg,
+            rotateItems: modifyState.arrayRotate,
+          })
+          if (res.clones.length) commitEntities([...doc.entities, ...res.clones], res.message)
+          else pushLog(res.message)
+          return
+        }
+
         if (!hit) return pushLog(`${tool.toUpperCase()}: click an entity.`)
+        if (tool !== 'array' && lockedIds.has(hit.layerId)) {
+          return pushLog(`${tool.toUpperCase()}: layer "${hit.layerId}" is locked.`)
+        }
+
         if (tool === 'offset') {
-          const off = offsetEntity(hit, 1.0)
-          if (off) commitEntities([...doc.entities, off], 'OFFSET +1.0')
+          const res = offsetEntityPro(hit, modifyState.offsetDist, pt, modifyState.offsetJoin)
+          if (res.ok) commitEntities([...doc.entities, res.entity], res.message)
+          else pushLog(`OFFSET (${res.code}): ${res.reason}`)
         } else if (tool === 'array') {
-          const clones = [
-            translateEntity({ ...hit, id: nextId() }, 4, 0),
-            translateEntity({ ...hit, id: nextId() }, 8, 0),
-            translateEntity({ ...hit, id: nextId() }, 0, 4),
-          ]
-          commitEntities([...doc.entities, ...clones], 'ARRAY 2×2 pattern.')
+          const sources = selectedIds.has(hit.id) ? doc.entities.filter((e) => selectedIds.has(e.id)) : [hit]
+          if (modifyState.arrayMode === 'polar') {
+            setSelectedIds(new Set(sources.map((s) => s.id)))
+            pushLog('ARRAY Polar: now click rotation center point.')
+          } else {
+            const res = buildArrayEntities(sources, {
+              mode: 'rect',
+              rows: modifyState.arrayRows,
+              cols: modifyState.arrayCols,
+              rowSpacing: modifyState.arrayDy,
+              colSpacing: modifyState.arrayDx,
+            })
+            if (res.clones.length) commitEntities([...doc.entities, ...res.clones], res.message)
+            else pushLog(res.message)
+          }
         } else if (tool === 'trim') {
-          const trimmed = trimLineAtIntersections(hit, doc.entities, pt)
-          if (trimmed !== null) commitEntities([...doc.entities.filter((e) => e.id !== hit.id), ...trimmed], 'TRIM segment at intersection.')
-          else commitEntities(doc.entities.filter((e) => e.id !== hit.id), 'TRIM: removed segment.')
+          if (shiftHeld) {
+            const ext = extendEntityToNearest(hit, doc.entities, pt)
+            if (ext) commitEntities(doc.entities.map((e) => (e.id === hit.id ? ext : e)), 'POWER-EXTEND line to boundary.')
+            else pushLog('EXTEND: no boundary ahead of entity.')
+          } else {
+            const res = trimEntityAtIntersections(hit, doc.entities, pt, true)
+            if (res.ok) {
+              const remSet = new Set(res.removeIds)
+              commitEntities([...doc.entities.filter((e) => !remSet.has(e.id)), ...res.addEntities], res.message)
+            } else {
+              pushLog(`TRIM: ${res.reason}`)
+            }
+          }
         } else if (tool === 'extend') {
-          const ext = extendLineToNearest(hit, doc.entities, pt)
+          const ext = extendEntityToNearest(hit, doc.entities, pt)
           if (ext) commitEntities(doc.entities.map((e) => (e.id === hit.id ? ext : e)), 'EXTEND line to boundary.')
           else pushLog('EXTEND: no boundary ahead of line.')
-        } else if (tool === 'fillet' && hit.type === 'rect') {
-          const r = Math.min(0.6, Math.min(Math.abs(hit.w ?? 2), Math.abs(hit.h ?? 2)) * 0.22)
-          commitEntities(doc.entities.map((e) => (e.id === hit.id ? { ...e, cornerRadius: (e.cornerRadius ?? 0) > 0 ? 0 : r } : e)), `FILLET R=${r.toFixed(2)}`)
-        } else if (tool === 'chamfer' && hit.type === 'rect') {
-          const x = hit.x ?? 0, y = hit.y ?? 0, w = hit.w ?? 2, h = hit.h ?? 2
-          const c = Math.min(0.5, Math.min(w, h) * 0.2)
-          const poly: CadEntity = {
-            ...hit,
-            type: 'polyline',
-            closed: true,
-            points: [
-              { x: x + c, y }, { x: x + w - c, y }, { x: x + w, y: y + c }, { x: x + w, y: y + h - c },
-              { x: x + w - c, y: y + h }, { x: x + c, y: y + h }, { x, y: y + h - c }, { x, y: y + c },
-            ],
+        } else if (tool === 'fillet' || tool === 'chamfer') {
+          if (hit.type === 'rect' && !pairPick) {
+            const res = tool === 'fillet'
+              ? filletTwoEntities(hit, hit, pt, pt, modifyState.filletRadius)
+              : chamferTwoEntities(hit, hit, pt, pt, modifyState.chamferD1, modifyState.chamferD2)
+            if (res.ok) {
+              const remSet = new Set(res.removeIds)
+              commitEntities([...doc.entities.filter((e) => !remSet.has(e.id)), ...res.addEntities], res.message)
+            } else pushLog(`${tool.toUpperCase()}: ${res.reason}`)
+            return
           }
-          commitEntities(doc.entities.map((e) => (e.id === hit.id ? poly : e)), `CHAMFER d=${c.toFixed(2)}`)
+          if (!pairPick) {
+            setPairPick({ id: hit.id, pt })
+            pushLog(`${tool.toUpperCase()}: 1st line picked — now click 2nd line.`)
+          } else {
+            const first = entityMapRef.current.get(pairPick.id)
+            setPairPick(null)
+            if (!first) return pushLog(`${tool.toUpperCase()}: 1st entity missing.`)
+            if (lockedIds.has(first.layerId)) return pushLog(`${tool.toUpperCase()}: 1st entity layer is locked.`)
+            const res = tool === 'fillet'
+              ? filletTwoEntities(first, hit, pairPick.pt, pt, modifyState.filletRadius)
+              : chamferTwoEntities(first, hit, pairPick.pt, pt, modifyState.chamferD1, modifyState.chamferD2)
+            if (res.ok) {
+              const remSet = new Set(res.removeIds)
+              commitEntities([...doc.entities.filter((e) => !remSet.has(e.id)), ...res.addEntities], res.message)
+            } else pushLog(`${tool.toUpperCase()}: ${res.reason}`)
+          }
         }
         return
       }
@@ -801,7 +999,7 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
         setDraftPoints(pts)
       }
     },
-    [tool, doc, activeBlock, activeHatch, draftPoints, selectedIds, cam.scale, commitEntities, pushLog],
+    [tool, doc, activeBlock, activeHatch, customPatLib, draftPoints, selectedIds, cam.scale, findTopHit, modifyState, pairPick, shiftHeld, guidedState, commitEntities, pushLog],
   )
 
   const finishMultiPoint = useCallback(() => {
@@ -829,7 +1027,13 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
       else if (action === 'area') { setTool('measure_area'); setDraftPoints([]); pushLog('Command: AREA — click vertices, double-click to finish.') }
       else if (action === 'list') {
         if (sel) {
-          pushLog(`LIST: ${sel.type.toUpperCase()} | layer=${sel.layerId} | len=${entityLength(sel).toFixed(2)} | area=${entityArea(sel).toFixed(2)}`)
+          const extra =
+            sel.type === 'hatch' && sel.hatchCentroid && sel.hatchInertia
+              ? ` | centroid=(${sel.hatchCentroid.x.toFixed(2)}, ${sel.hatchCentroid.y.toFixed(2)}) | Ixx=${sel.hatchInertia.ixx.toFixed(2)}, Iyy=${sel.hatchInertia.iyy.toFixed(2)}`
+              : sel.type === 'block' && sel.attribs
+                ? ` | attribs=${JSON.stringify(sel.attribs)}`
+                : ''
+          pushLog(`LIST: ${sel.type.toUpperCase()} | layer=${sel.layerId} | len=${entityLength(sel).toFixed(2)} | area=${entityArea(sel).toFixed(2)}${extra}`)
         } else {
           pushLog(`LIST: ${doc.entities.length} objects across ${doc.layers.length} layers (select one for details).`)
         }
@@ -871,15 +1075,191 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
     [pushLog],
   )
 
+  const handleRunBlockify = useCallback(() => {
+    const lockedIds = new Set(doc.layers.filter((l) => l.locked).map((l) => l.id))
+    const res = runBlockify(doc.entities, lockedIds, Object.keys(doc.customBlocks ?? {}).length)
+    if (res.blocksCreated > 0) {
+      updateDoc((d) => {
+        const merged = { ...(d.customBlocks ?? {}), ...res.newBlocks }
+        return commitEntityTransaction({ ...d, customBlocks: merged }, res.entities, `Blockify (${res.blocksCreated} blk)`).doc
+      })
+      setSelectedIds(new Set())
+    }
+    pushLog(res.summary)
+  }, [doc.entities, doc.layers, doc.customBlocks, updateDoc, pushLog])
+
+  const handleQuadAction = useCallback(
+    (act: QuadAction, target: CadEntity) => {
+      setQuadTarget(null)
+      setSelectedIds(new Set([target.id]))
+      if (act.kind === 'tool') {
+        setTool(act.tool)
+        setDraftPoints([])
+        setPairPick(null)
+        pushLog(`Quad → ${act.label.toUpperCase()}`)
+      } else if (act.cmd === 'delete') {
+        const locked = new Set(doc.layers.filter((l) => l.locked).map((l) => l.id))
+        if (locked.has(target.layerId)) return pushLog(`Layer "${target.layerId}" is locked.`)
+        commitEntities(doc.entities.filter((e) => e.id !== target.id), `ERASE ${target.type}`)
+        setSelectedIds(new Set())
+      } else if (act.cmd === 'explode') {
+        const parts = explodeEntity(target)
+        commitEntities([...doc.entities.filter((e) => e.id !== target.id), ...parts], `EXPLODE → ${parts.length} segment(s).`)
+        setSelectedIds(new Set())
+      } else if (act.cmd === 'hatch_dlg') {
+        setShowHatchDlg(true)
+      } else if (act.cmd === 'blockify') {
+        handleRunBlockify()
+      }
+    },
+    [doc.entities, doc.layers, commitEntities, pushLog, handleRunBlockify],
+  )
+
   const handleGroupSelected = useCallback(() => {
     if (selectedIds.size < 2) return pushLog('GROUP: select 2 or more objects (Shift+click).')
     const gid = nextId('grp')
     commitEntities(doc.entities.map((e) => (selectedIds.has(e.id) ? { ...e, groupId: gid } : e)), `GROUP: linked ${selectedIds.size} object(s) (${gid}).`)
   }, [selectedIds, doc.entities, commitEntities, pushLog])
 
+  const activeSolve = lastSolveState && lastSolveState.docId === doc.id ? lastSolveState.report : null
+
+  const handleAddConstraint = useCallback(
+    (type: SketchConstraintType, value?: number) => {
+      const sel = Array.from(selectedIds)
+      const binary = type === 'coincident' || type === 'parallel' || type === 'perpendicular' || type === 'equal'
+      if (binary && sel.length < 2) {
+        return pushLog(`CONSTRAINT ${type.toUpperCase()}: select 2 entities first (Shift+click).`)
+      }
+      if (!sel.length) {
+        return pushLog(`CONSTRAINT ${type.toUpperCase()}: select an entity first.`)
+      }
+      const ea = doc.entities.find((e) => e.id === sel[0])
+      if (!ea) return
+      const nc: SketchConstraint = {
+        id: nextId('c'),
+        type,
+        a: sel[0],
+        ...(binary ? { b: sel[1] } : {}),
+        ...(type === 'fix' ? { fixPoint: { x: ea.x ?? 0, y: ea.y ?? 0 } } : {}),
+        ...(type === 'distance' ? { value: value ?? Math.max(0.5, entityLength(ea) || 10) } : {}),
+        ...(type === 'radius' ? { value: value ?? Math.max(0.2, ea.r ?? 5) } : {}),
+        ...(type === 'angle' ? { value: value ?? 45 } : {}),
+      }
+      updateDoc((d) => ({ ...d, dirty: true, constraints: [...(d.constraints ?? []), nc] }))
+      setShowConstraintsDlg(true)
+      pushLog(`Added ${type.toUpperCase()}${nc.value !== undefined ? `=${nc.value}` : ''} constraint (${nc.id}).`)
+    },
+    [selectedIds, doc.entities, updateDoc, pushLog],
+  )
+
+  const handleSolveConstraints = useCallback(
+    (overrideConstraints?: SketchConstraint[]) => {
+      const list = overrideConstraints ?? doc.constraints ?? []
+      const res = solveSketchConstraints(doc.entities, list)
+      setLastSolveState({ docId: doc.id, report: res })
+      if (res.status !== 'conflict' && list.length > 0) {
+        updateDoc((d) => commitEntityTransaction({ ...d, constraints: list }, res.updatedEntities, 'Parametric Solve').doc)
+      } else if (overrideConstraints) {
+        updateDoc((d) => ({ ...d, dirty: true, constraints: list }))
+      }
+      pushLog(res.message)
+    },
+    [doc.id, doc.entities, doc.constraints, updateDoc, pushLog],
+  )
+
+  const handleDeleteConstraint = useCallback(
+    (id: string) => {
+      const next = (doc.constraints ?? []).filter((c) => c.id !== id)
+      updateDoc((d) => ({ ...d, dirty: true, constraints: next }))
+      if (next.length === 0) setLastSolveState(null)
+      else handleSolveConstraints(next)
+      pushLog(`Removed constraint ${id}.`)
+    },
+    [doc.constraints, updateDoc, handleSolveConstraints, pushLog],
+  )
+
+  const handleRunMacro = useCallback(
+    (mode: 'js' | 'lisp', code: string) => {
+      const res = mode === 'js' ? runJsMacro(doc, code) : runLispLite(doc, code)
+      if (res.ok && res.addedCount > 0) {
+        updateDoc((d) => commitEntityTransaction(d, res.entities, `Macro (${mode.toUpperCase()}) +${res.addedCount}`).doc)
+        setTimeout(handleZoomExtents, 40)
+      }
+      pushLog(res.ok ? `MACRO (${mode.toUpperCase()}): added ${res.addedCount} entity(s).` : `MACRO ERROR: ${res.error}`)
+      return { ok: res.ok, logs: res.logs, error: res.error }
+    },
+    [doc, updateDoc, handleZoomExtents, pushLog],
+  )
+
+  const handleAttachXref = useCallback(
+    (name: string, content: string) => {
+      try {
+        const xr = parseXrefFileContent(name, content, doc.layers)
+        updateDoc((d) => ({ ...d, dirty: true, xrefs: [...d.xrefs, xr] }))
+        pushLog(`XREF attached "${name}" (${xr.entityCount} entities, locked underlay).`)
+      } catch (err) {
+        pushLog(`XREF attach failed: ${err instanceof Error ? err.message : 'invalid file'}`)
+      }
+    },
+    [doc.layers, updateDoc, pushLog],
+  )
+
+  const bomRows = useMemo(() => buildBomSchedule(doc), [doc])
+
+  const handleInsertBomTable = useCallback(
+    (rows: BomRow[]) => {
+      if (!rows.length) return
+      const b = drawingBBox(doc.entities)
+      const ox = Number.isFinite(b.maxX) ? b.maxX + 3 : 0
+      const oy = Number.isFinite(b.maxY) ? b.maxY : 12
+      const cw = 3.2
+      const cols = 4
+      const rh = 1.05
+      const totalH = (rows.length + 2) * rh
+      const base = {
+        layerId: 'text',
+        color: 'ByLayer',
+        linetype: 'ByLayer' as const,
+        lineweight: 0,
+        transparency: 0,
+        material: 'ByLayer',
+        thickness: 0,
+      }
+      const ents: CadEntity[] = [
+        { ...base, id: nextId('bom'), type: 'rect', x: ox, y: oy - totalH, w: cols * cw, h: totalH, label: 'BOM Schedule' },
+        { ...base, id: nextId('bom'), type: 'text', x: ox + (cols * cw) / 2, y: oy - rh * 0.65, text: `BOM SCHEDULE (${doc.name})`, fontSize: 0.55 },
+        { ...base, id: nextId('bom'), type: 'line', x: ox, y: oy - rh, x2: ox + cols * cw, y2: oy - rh },
+        { ...base, id: nextId('bom'), type: 'text', x: ox + cw * 0.5, y: oy - rh * 1.65, text: 'BLOCK', fontSize: 0.42 },
+        { ...base, id: nextId('bom'), type: 'text', x: ox + cw * 1.5, y: oy - rh * 1.65, text: 'MARK', fontSize: 0.42 },
+        { ...base, id: nextId('bom'), type: 'text', x: ox + cw * 2.5, y: oy - rh * 1.65, text: 'QTY', fontSize: 0.42 },
+        { ...base, id: nextId('bom'), type: 'text', x: ox + cw * 3.5, y: oy - rh * 1.65, text: 'SPEC', fontSize: 0.42 },
+      ]
+      rows.forEach((r, idx) => {
+        const yLine = oy - rh * (idx + 2)
+        const yText = yLine - rh * 0.65
+        ents.push(
+          { ...base, id: nextId('bom'), type: 'line', x: ox, y: yLine, x2: ox + cols * cw, y2: yLine },
+          { ...base, id: nextId('bom'), type: 'text', x: ox + cw * 0.5, y: yText, text: r.blockName, fontSize: 0.38 },
+          { ...base, id: nextId('bom'), type: 'text', x: ox + cw * 1.5, y: yText, text: r.mark, fontSize: 0.38 },
+          { ...base, id: nextId('bom'), type: 'text', x: ox + cw * 2.5, y: yText, text: String(r.count), fontSize: 0.38 },
+          { ...base, id: nextId('bom'), type: 'text', x: ox + cw * 3.5, y: yText, text: r.sampleSize.slice(0, 12), fontSize: 0.34 },
+        )
+      })
+      for (let c = 1; c < cols; c++) {
+        ents.push({ ...base, id: nextId('bom'), type: 'line', x: ox + c * cw, y: oy - rh, x2: ox + c * cw, y2: oy - totalH })
+      }
+      commitEntities([...doc.entities, ...ents], `BOM schedule (${rows.length} rows) inserted.`)
+      setShowBomDlg(false)
+      setTimeout(handleZoomExtents, 40)
+    },
+    [doc.entities, doc.name, commitEntities, handleZoomExtents],
+  )
+
   const handleCommandSubmit = useCallback(
     (rawInput?: string) => {
       const raw = (rawInput ?? cmdInput).trim()
+      if (quadTimerRef.current) window.clearTimeout(quadTimerRef.current)
+      setQuadTarget(null)
       if (!raw) return finishMultiPoint()
       setCmdInput('')
       if (/^ai\s+/i.test(raw)) return applyAiPrompt(raw.replace(/^ai\s+/i, ''))
@@ -909,7 +1289,7 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
       const found = COMMAND_ALIASES[key]
       if (!found) return pushLog(`Unknown command "${raw}". Type HELP.`)
       if (found.action === 'tool' && found.tool) {
-        setTool(found.tool); if (found.tool !== 'select') setLastTool(found.tool); setDraftPoints([]); setMatchSource(null); pushLog(`Command: ${found.label}`)
+        setTool(found.tool); if (found.tool !== 'select') setLastTool(found.tool); setDraftPoints([]); setMatchSource(null); setPairPick(null); setTrimTrail([]); setGuidedState(null); setGuidedPreview(null); pushLog(`Command: ${found.label}`)
       } else if (found.cmd === 'erase') handleEraseSelected()
       else if (found.cmd === 'explode') handleExplodeSelected()
       else if (found.cmd === 'group') handleGroupSelected()
@@ -928,12 +1308,50 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
       else if (found.cmd === 'toggle_3d') handleSetVisualStyle(doc.visualStyle === '2D Wireframe' ? 'Shaded with Edges' : '2D Wireframe')
       else if (found.cmd === 'layers') setShowLeftPalette(true)
       else if (found.cmd === 'blocks') setShowInsertDlg(true)
+      else if (found.cmd === 'osnap_settings') setShowOsnapPop((v) => !v)
+      else if (found.cmd === 'history') setShowHistPop((v) => !v)
+      else if (found.cmd === 'blockify') handleRunBlockify()
+      else if (found.cmd === 'toggle_quad') {
+        setQuadEnabled((v) => { pushLog(`Quad Cursor → ${!v ? 'ON' : 'OFF'}`); return !v })
+        setQuadTarget(null)
+      }
+      else if (found.cmd === 'toggle_gestures') {
+        setGesturesEnabled((v) => { pushLog(`Mouse Gestures → ${!v ? 'ON' : 'OFF'}`); return !v })
+        setGestureWheel(null)
+      }
+      else if (found.cmd === 'layout_view') {
+        updateDoc((d) => ({ ...d, layout: d.layout === 'Model' ? 'Layout1' : 'Layout2' }))
+        pushLog('Switched to Paper Space Layout (MVIEW).')
+      }
+      else if (found.cmd === 'publish_all') handleBatchPublish()
+      else if (found.cmd === 'import_pat') patInputRef.current?.click()
+      else if (found.cmd === 'solve_constraints') { setShowConstraintsDlg(true); handleSolveConstraints() }
+      else if (found.cmd === 'constraints_panel') setShowConstraintsDlg((v) => !v)
+      else if (found.cmd === 'macro_console') setShowMacroDlg(true)
+      else if (found.cmd === 'xref_manager') setShowXrefDlg(true)
+      else if (found.cmd === 'bom_dialog') setShowBomDlg(true)
+      else if (found.cmd === 'attrib_dialog') {
+        const selBlk = doc.entities.find((e) => selectedIds.has(e.id) && e.type === 'block')
+        if (selBlk) pushLog(`ATTRIB: edit tags for ${selBlk.blockName ?? 'block'} in Right Dock → Block / Attributes.`)
+        else setShowBomDlg(true)
+      }
+      else if (found.cmd === 'diag') {
+        const st = spatialIndexRef.current.stats()
+        pushLog(`DIAG: R-Tree entities=${st.entities}, boxes=${st.boxes}, height=${st.height}, queries=${st.queries}, lastCandidates=${st.lastCandidates} | txPast=${doc.txPast?.length ?? 0}, txFuture=${doc.txFuture?.length ?? 0}`)
+      }
       else if (found.cmd === 'help') pushLog(COMMAND_HELP)
     },
-    [cmdInput, draftPoints, tool, doc.visualStyle, finishMultiPoint, applyAiPrompt, finishEntityAt, handleUtility, pushLog, handleEraseSelected, handleExplodeSelected, handleGroupSelected, handleUndo, handleRedo, handleZoomExtents, handleSaveFile, handleOpenFile, handleNewDoc, handleExportDxf, handleSetVisualStyle],
+    [cmdInput, draftPoints, tool, doc.visualStyle, doc.txPast?.length, doc.txFuture?.length, doc.entities, selectedIds, finishMultiPoint, applyAiPrompt, finishEntityAt, handleUtility, pushLog, handleEraseSelected, handleExplodeSelected, handleGroupSelected, handleRunBlockify, handleBatchPublish, handleSolveConstraints, updateDoc, handleUndo, handleRedo, handleZoomExtents, handleSaveFile, handleOpenFile, handleNewDoc, handleExportDxf, handleSetVisualStyle],
   )
 
   const handleCanvasPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (rightGestureRef.current?.active) {
+      const { ox, oy } = rightGestureRef.current
+      if (Math.hypot(e.clientX - ox, e.clientY - oy) >= GESTURE_DEAD_ZONE_PX || gestureWheel) {
+        setGestureWheel({ ox, oy, cx: e.clientX, cy: e.clientY })
+      }
+      return
+    }
     if (panDragRef.current) {
       const dx = (e.clientX - panDragRef.current.startX) / cam.scale
       const dy = (e.clientY - panDragRef.current.startY) / cam.scale
@@ -941,6 +1359,25 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
       return
     }
     const raw = screenToWorld(e.clientX, e.clientY)
+    if (trimDragRef.current?.active) {
+      const st = trimDragRef.current
+      const prev = st.lastPt
+      if (dist(prev, raw) > 0.12) {
+        const lockedIds = new Set(doc.layers.filter((l) => l.locked).map((l) => l.id))
+        const extMode = e.shiftKey || shiftHeld
+        const sweep = powerTrimSweep(st.liveEntities, prev, raw, lockedIds, extMode, spatialIndexRef.current)
+        st.lastPt = raw
+        if (extMode) st.extendMode = true
+        setTrimTrail((t) => [...t.slice(-60), raw])
+        if (sweep.changed) {
+          st.count += sweep.count
+          st.liveEntities = sweep.nextEntities
+          spatialIndexRef.current.bulkLoad(sweep.nextEntities)
+          updateDoc((d) => ({ ...d, dirty: true, entities: sweep.nextEntities }))
+        }
+      }
+      return
+    }
     if (gripDragRef.current) {
       const { entityId, grip } = gripDragRef.current
       updateDoc((d) => ({
@@ -957,13 +1394,84 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
       }))
       return
     }
-    const sn = findSnap(raw, doc.entities, doc.layers, settings, 14 / cam.scale)
+    const anchor = draftPoints[draftPoints.length - 1] ?? null
+    const sn = findSnapPro(raw, doc.entities, doc.layers, settings, 14 / cam.scale, {
+      anchor,
+      index: spatialIndexRef.current,
+      entityMap: entityMapRef.current,
+    })
     setSnap(sn)
     const rect = svgRef.current?.getBoundingClientRect()
     if (rect) setCursorScreen({ x: e.clientX - rect.left, y: e.clientY - rect.top })
-    const nextW = applyOrthoPolar(sn ? sn.point : raw, draftPoints[draftPoints.length - 1] ?? null, settings)
+    const nextW = applyOrthoPolar(sn ? sn.point : raw, anchor, settings)
     setCursorWorld(nextW)
-    if (marquee) setMarquee({ ...marquee, b: raw })
+    if (tool === 'copyguided' && guidedState) {
+      const sources = doc.entities.filter((ent) => guidedState.sourceIds.includes(ent.id))
+      if (sources.length) {
+        setGuidedPreview(computeGuidedPlacement(sources, guidedState.sourceAngle, nextW, doc.entities, 2.8, spatialIndexRef.current))
+      }
+    } else if (guidedPreview) {
+      setGuidedPreview(null)
+    }
+    if (marquee) {
+      setMarquee({ ...marquee, b: raw })
+      setQuadTarget(null)
+    } else if (quadEnabled && tool === 'select' && !draftPoints.length) {
+      if (quadTimerRef.current) window.clearTimeout(quadTimerRef.current)
+      const cx = e.clientX
+      const cy = e.clientY
+      quadTimerRef.current = window.setTimeout(() => {
+        const hovered = findTopHit(raw, 14 / cam.scale)
+        if (hovered) setQuadTarget({ entityId: hovered.id, x: cx, y: cy })
+        else setQuadTarget(null)
+      }, 320)
+    }
+  }
+
+  const finishPointerInteractions = (ev?: React.PointerEvent<SVGSVGElement>) => {
+    if (rightGestureRef.current?.active) {
+      const { ox, oy } = rightGestureRef.current
+      rightGestureRef.current = null
+      const wasWheel = Boolean(gestureWheel)
+      setGestureWheel(null)
+      if (wasWheel && ev) {
+        const idx = resolveGestureIndex(ev.clientX - ox, ev.clientY - oy)
+        if (idx !== null) {
+          const item = DEFAULT_GESTURES[idx]
+          if (item.action.kind === 'tool') {
+            setTool(item.action.tool)
+            setDraftPoints([])
+            setPairPick(null)
+            pushLog(`Gesture → ${item.label.toUpperCase()}`)
+          } else if (item.action.cmd === 'undo') {
+            handleUndo()
+          } else if (item.action.cmd === 'zoom_extents') {
+            handleZoomExtents()
+          }
+        }
+      }
+      return
+    }
+    panDragRef.current = null
+    if (gripDragRef.current) {
+      const before = gripStartEntitiesRef.current
+      gripDragRef.current = null
+      gripStartEntitiesRef.current = null
+      if (before) {
+        updateDoc((d) => commitEntityTransaction({ ...d, entities: before }, d.entities, 'Grip Edit').doc)
+      }
+    }
+    if (trimDragRef.current?.active) {
+      const st = trimDragRef.current
+      trimDragRef.current = null
+      setTrimTrail([])
+      if (st.count > 0) {
+        const label = st.extendMode ? `PowerExtend (${st.count})` : `PowerTrim (${st.count})`
+        updateDoc((d) => commitEntityTransaction({ ...d, entities: st.startEntities }, st.liveEntities, label).doc)
+        pushLog(`${label} completed.`)
+      }
+    }
+    finishMarqueeSelect()
   }
 
   const finishMarqueeSelect = () => {
@@ -976,27 +1484,49 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
     const minX = Math.min(a.x, b.x), maxX = Math.max(a.x, b.x)
     const minY = Math.min(a.y, b.y), maxY = Math.max(a.y, b.y)
     const isWindow = b.x >= a.x // left->right = blue window (fully inside), right->left = green crossing (intersects)
-    const picked = doc.entities
-      .filter((ent) => {
-        const eb = entityBBox(ent)
-        return isWindow
-          ? eb.minX >= minX && eb.maxX <= maxX && eb.minY >= minY && eb.maxY <= maxY
-          : eb.maxX >= minX && eb.minX <= maxX && eb.maxY >= minY && eb.minY <= maxY
-      })
-      .map((ent) => ent.id)
+    const candIds = spatialIndexRef.current.searchEntityIds({ minX, minY, maxX, maxY })
+    const picked: string[] = []
+    for (const id of candIds) {
+      const ent = entityMapRef.current.get(id)
+      if (!ent) continue
+      const eb = entityBBox(ent)
+      const match = isWindow
+        ? eb.minX >= minX && eb.maxX <= maxX && eb.minY >= minY && eb.maxY <= maxY
+        : eb.maxX >= minX && eb.minX <= maxX && eb.maxY >= minY && eb.minY <= maxY
+      if (match) picked.push(ent.id)
+    }
     setSelectedIds(new Set(picked))
     if (picked.length) pushLog(`${isWindow ? 'WINDOW' : 'CROSSING'} select: ${picked.length} object(s).`)
   }
 
   const handleCanvasPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (e.button === 2 && gesturesEnabled) {
+      if (quadTimerRef.current) window.clearTimeout(quadTimerRef.current)
+      setQuadTarget(null)
+      rightGestureRef.current = { ox: e.clientX, oy: e.clientY, active: true }
+      return
+    }
     if (e.button === 1 || tool === 'pan') {
       panDragRef.current = { startX: e.clientX, startY: e.clientY, cx: cam.cx, cy: cam.cy }
       return
     }
     if (e.button !== 0) return
+    if (quadTimerRef.current) window.clearTimeout(quadTimerRef.current)
+    setQuadTarget(null)
     const pt = snap ? snap.point : applyOrthoPolar(screenToWorld(e.clientX, e.clientY), draftPoints[draftPoints.length - 1] ?? null, settings)
+    if (tool === 'trim') {
+      const hit = findTopHit(pt, 12 / cam.scale)
+      if (!hit) {
+        const startPt = screenToWorld(e.clientX, e.clientY)
+        trimDragRef.current = { active: true, lastPt: startPt, startEntities: doc.entities, liveEntities: doc.entities, count: 0, extendMode: e.shiftKey || shiftHeld }
+        setTrimTrail([startPt])
+        return
+      }
+      finishEntityAt(pt)
+      return
+    }
     if (tool === 'matchprop') {
-      const hit = [...doc.entities].reverse().find((ent) => hitTestEntity(ent, pt, 12 / cam.scale))
+      const hit = findTopHit(pt, 12 / cam.scale)
       if (!hit) return pushLog('MATCHPROP: click an entity.')
       if (!matchSource) {
         setMatchSource(hit)
@@ -1014,7 +1544,7 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
       return
     }
     if (tool === 'select') {
-      const hit = [...doc.entities].reverse().find((ent) => hitTestEntity(ent, pt, 12 / cam.scale))
+      const hit = findTopHit(pt, 12 / cam.scale)
       if (!hit) {
         setSelectedIds(new Set())
         setMarquee({ a: screenToWorld(e.clientX, e.clientY), b: screenToWorld(e.clientX, e.clientY) })
@@ -1042,38 +1572,54 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
     return { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2, w: b.maxX - b.minX, h: b.maxY - b.minY }
   }, [selectedEntity, cam.cx, cam.cy, vb.w, vb.h])
 
-  const ribbonBtn = (t: CadTool, label: string, icon: string, compact = false) => (
+  const ribbonBtn = (t: CadTool, label: string, icon: CadIconName, compact = false) => (
     <button
       type="button"
-      onClick={() => { setTool(t); setDraftPoints([]); pushLog(`Command: ${label.toUpperCase()}`) }}
+      title={label}
+      onClick={() => { setTool(t); setDraftPoints([]); setPairPick(null); setTrimTrail([]); pushLog(`Command: ${label.toUpperCase()}`) }}
       className={`flex shrink-0 items-center justify-center rounded whitespace-nowrap transition ${
-        compact ? 'h-[26px] gap-1 px-1.5 text-[9.5px]' : 'min-w-[44px] flex-col px-1.5 py-1 text-[9.5px] leading-tight'
+        compact ? 'h-[26px] gap-1 px-1.5 text-[9.5px]' : 'h-[54px] min-w-[40px] flex-col gap-1 px-1 text-[9px] leading-none'
       } ${
         tool === t ? 'bg-[#1e3a5f] text-white ring-1 ring-[#3b82f6]' : 'text-[#cbd5e1] hover:bg-[#1f293d] hover:text-white'
       }`}
     >
-      <span className={`${compact ? 'text-[11px]' : 'text-[13px]'} leading-none`}>{icon}</span>
-      <span className={compact ? '' : 'mt-0.5'}>{label}</span>
+      <CadIcon name={icon} size={compact ? 14 : 20} />
+      <span>{label}</span>
     </button>
   )
 
   const ribbonPanel = (title: string, children: React.ReactNode, last = false) => (
-    <div className={`flex shrink-0 flex-col justify-between ${last ? '' : 'border-r border-[#2b3446] pr-2.5'}`}>
+    <div className={`flex shrink-0 flex-col justify-between ${last ? '' : 'border-r border-[#273145] pr-2'}`}>
       <div className="flex flex-1 items-center gap-1">{children}</div>
-      <span className="mt-0.5 text-center text-[8.5px] leading-none text-[#7c889e]">{title}</span>
+      <span className="mt-0.5 text-center text-[8.5px] leading-none tracking-wide text-[#7c889e]">{title}</span>
     </div>
   )
 
-  const ribbonActionBtn = (label: string, onClick: () => void, accent = false, title?: string) => (
+  const ribbonLargeBtn = (label: string, icon: CadIconName, onClick: () => void, active = false, title?: string) => (
     <button
       type="button"
-      title={title}
+      title={title ?? label}
       onClick={onClick}
-      className={`shrink-0 rounded px-2 py-1 text-[9.5px] whitespace-nowrap transition ${
+      className={`flex h-[54px] min-w-[48px] shrink-0 flex-col items-center justify-center gap-1 rounded px-2 text-[9px] leading-none whitespace-nowrap transition ${
+        active ? 'bg-[#1d4ed8] font-medium text-white' : 'text-[#cbd5e1] hover:bg-[#1f293d] hover:text-white'
+      }`}
+    >
+      <CadIcon name={icon} size={20} />
+      <span>{label}</span>
+    </button>
+  )
+
+  const ribbonActionBtn = (label: string, icon: CadIconName, onClick: () => void, accent = false, title?: string) => (
+    <button
+      type="button"
+      title={title ?? label}
+      onClick={onClick}
+      className={`flex h-[26px] shrink-0 items-center justify-center gap-1 rounded px-1.5 text-[9.5px] whitespace-nowrap transition ${
         accent ? 'bg-[#2563eb] font-semibold text-white hover:bg-[#1d4ed8]' : 'bg-[#1f293d] text-[#e2e8f0] hover:bg-[#2a3852]'
       }`}
     >
-      {label}
+      <CadIcon name={icon} size={13} />
+      <span>{label}</span>
     </button>
   )
 
@@ -1083,6 +1629,19 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
         const f = e.target.files?.[0]; if (!f) return
         const r = new FileReader(); r.onload = () => loadOpenedText(f.name, String(r.result ?? '')); r.readAsText(f); e.target.value = ''
       }} />
+      <input ref={patInputRef} type="file" accept=".pat" className="hidden" onChange={(e) => {
+        const f = e.target.files?.[0]; if (!f) return
+        const r = new FileReader()
+        r.onload = () => {
+          const parsed = parsePatText(String(r.result ?? ''))
+          const names = Object.keys(parsed)
+          if (!names.length) return pushLog(`IMPORTPAT: no valid patterns found in "${f.name}".`)
+          setCustomPatLib((prev) => ({ ...prev, ...parsed }))
+          pushLog(`IMPORTPAT: loaded ${names.length} pattern(s) (${names.slice(0, 5).join(', ')}).`)
+        }
+        r.readAsText(f)
+        e.target.value = ''
+      }} />
 
       {/* Title Bar */}
       <header className="flex h-9 shrink-0 items-center justify-between border-b border-[#252c3b] bg-[#0b0e14] px-2.5 text-xs" style={desktop ? ({ WebkitAppRegion: 'drag' } as React.CSSProperties) : undefined}>
@@ -1091,29 +1650,32 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
             <button type="button" onClick={onBackToLanding} className="rounded px-1.5 py-0.5 text-[#8892a6] hover:bg-[#1e2433] hover:text-white">←</button>
           )}
           <div className="grid h-5 w-5 place-items-center rounded-[4px] bg-gradient-to-br from-[#dc2626] to-[#991b1b] text-[11px] font-black text-white">C</div>
-          <div className="hidden items-center gap-1 border-r border-[#252c3b] pr-2 text-[#cbd5e1] sm:flex">
-            <button type="button" title="New" onClick={handleNewDoc} className="rounded px-1 py-0.5 hover:bg-[#1e2433]">📄</button>
-            <button type="button" title="Open" onClick={() => void handleOpenFile()} className="rounded px-1 py-0.5 hover:bg-[#1e2433]">📂</button>
-            <button type="button" title="Save" onClick={() => void handleSaveFile(false)} className="rounded px-1 py-0.5 hover:bg-[#1e2433]">💾</button>
-            <button type="button" title="Plot" onClick={() => setShowPlotModal(true)} className="rounded px-1 py-0.5 hover:bg-[#1e2433]">🖨</button>
-            <button type="button" title="Undo" onClick={handleUndo} className="rounded px-1 py-0.5 hover:bg-[#1e2433]">↶</button>
-            <button type="button" title="Redo" onClick={handleRedo} className="rounded px-1 py-0.5 hover:bg-[#1e2433]">↷</button>
+          <div className="hidden items-center gap-0.5 border-r border-[#252c3b] pr-2 text-[#cbd5e1] sm:flex">
+            <button type="button" title="New Drawing" onClick={handleNewDoc} className="rounded p-1 hover:bg-[#1e2433] hover:text-white"><CadIcon name="new" size={15} /></button>
+            <button type="button" title="Open File" onClick={() => void handleOpenFile()} className="rounded p-1 hover:bg-[#1e2433] hover:text-white"><CadIcon name="open" size={15} /></button>
+            <button type="button" title="Save (Ctrl+S)" onClick={() => void handleSaveFile(false)} className="rounded p-1 hover:bg-[#1e2433] hover:text-white"><CadIcon name="save" size={15} /></button>
+            <button type="button" title="Plot - Model" onClick={() => setShowPlotModal(true)} className="rounded p-1 hover:bg-[#1e2433] hover:text-white"><CadIcon name="plot" size={15} /></button>
+            <button type="button" title="Undo (Ctrl+Z)" onClick={handleUndo} className="rounded p-1 hover:bg-[#1e2433] hover:text-white"><CadIcon name="undo" size={15} /></button>
+            <button type="button" title="Redo (Ctrl+Y)" onClick={handleRedo} className="rounded p-1 hover:bg-[#1e2433] hover:text-white"><CadIcon name="redo" size={15} /></button>
+            <button type="button" title="Transaction History & R-Tree Stats (HIST)" onClick={() => setShowHistPop((v) => !v)} className={`shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[9.5px] font-medium ${showHistPop ? 'bg-[#1e3a5f] text-white' : 'text-[#93c5fd] hover:bg-[#1e2433]'}`}>
+              Hist{doc.txPast?.length ? ` (${doc.txPast.length})` : ''}
+            </button>
           </div>
-          <span className="font-semibold tracking-tight text-white">
+          <span className="min-w-0 truncate whitespace-nowrap font-semibold tracking-tight text-white">
             Cad-Lab 2026 <span className="font-normal text-[#8892a6]">- {doc.name}.dxf{doc.dirty ? '*' : ''}</span>
           </span>
         </div>
 
-        <form onSubmit={(e) => { e.preventDefault(); handleCommandSubmit(searchQuery); setSearchQuery('') }} className="hidden w-64 md:block" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
+        <form onSubmit={(e) => { e.preventDefault(); handleCommandSubmit(searchQuery); setSearchQuery('') }} className="hidden w-40 shrink-0 lg:block xl:w-64" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
           <input value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder="Type a keyword or phrase..." className="w-full rounded border border-[#2c3445] bg-[#151a24] px-2.5 py-1 text-[11px] text-white outline-none placeholder:text-[#64748b] focus:border-[#3b82f6]" />
         </form>
 
-        <div className="flex items-center gap-2" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
+        <div className="flex shrink-0 items-center gap-2" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
           <button
             type="button"
             onClick={() => setShowAiModal(true)}
             title={isAiReady(aiCfg) ? `AI Connected: ${getPreset(aiCfg.provider).name} (${aiCfg.model})` : 'Configure AI API Key (OpenRouter, OpenAI, Gemini, Groq, NVIDIA, Ollama)'}
-            className={`flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10.5px] font-medium transition ${
+            className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 text-[10.5px] font-medium transition ${
               isAiReady(aiCfg)
                 ? 'border-[#14532d] bg-[#052e16]/70 text-[#86efac] hover:border-[#22c55e]'
                 : 'border-[#713f12] bg-[#2a1f0b]/80 text-[#fde047] hover:border-[#eab308]'
@@ -1137,14 +1699,15 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
         </div>
       </header>
 
-      {/* Ribbon Tabs */}
-      <nav className="flex h-7 shrink-0 items-center gap-1 overflow-x-auto border-b border-[#252c3b] bg-[#12161f] px-2 text-[11px]">
+      {/* Ribbon Tabs + Collapse Toggle (AutoCAD 2026 style) */}
+      <nav className="flex h-7 shrink-0 items-center gap-0.5 overflow-x-auto border-b border-[#252c3b] bg-[#12161f] px-2 text-[11px]">
         {RIBBON_TABS.map((tab) => (
           <button
             key={tab}
             type="button"
             onClick={() => {
               setRibbonTab(tab)
+              setRibbonCollapsed(false)
               if (tab === 'Insert') setShowLeftPalette(true)
             }}
             className={`whitespace-nowrap border-b-2 px-2 py-1 transition ${
@@ -1154,15 +1717,26 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
             {tab}
           </button>
         ))}
-        {nativeCaps?.rustParser && (
-          <span className="ml-auto hidden rounded bg-[#0f2b1d] px-1.5 py-0.5 text-[9.5px] text-[#4ade80] lg:inline">
-            Rust + C++ Native
-          </span>
-        )}
+        <div className="ml-auto flex shrink-0 items-center gap-1.5 pl-2">
+          {nativeCaps?.rustParser && (
+            <span className="hidden rounded bg-[#0f2b1d] px-1.5 py-0.5 text-[9.5px] text-[#4ade80] lg:inline">
+              Rust + C++ Native
+            </span>
+          )}
+          <button
+            type="button"
+            title={ribbonCollapsed ? 'Expand Ribbon' : 'Minimize Ribbon'}
+            onClick={() => setRibbonCollapsed((c) => !c)}
+            className="grid h-5 w-5 place-items-center rounded text-[#94a3b8] hover:bg-[#1e2636] hover:text-white"
+          >
+            <CadIcon name={ribbonCollapsed ? 'chevron_down' : 'chevron_up'} size={13} />
+          </button>
+        </div>
       </nav>
 
-      {/* Context-aware Ribbon Toolbar — switches panels per tab without overlap */}
-      <section className="flex min-h-[82px] shrink-0 items-stretch gap-2.5 overflow-x-auto border-b border-[#252c3b] bg-[#171c27] px-2.5 py-1.5">
+      {/* Compact AutoCAD 2026 Vector Ribbon Toolbar — fits 1280px+ with zero clipping */}
+      {!ribbonCollapsed && (
+      <section className="flex h-[82px] shrink-0 items-stretch gap-2 overflow-x-auto overflow-y-hidden border-b border-[#252c3b] bg-[#171c27] px-2 py-1.5">
         {ribbonTab === 'Home' && (
           <>
             {ribbonPanel(
@@ -1171,24 +1745,24 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
                 <button
                   type="button"
                   onClick={() => { setTool('select'); setDraftPoints([]) }}
-                  className={`flex h-[54px] shrink-0 flex-col items-center justify-center rounded px-2.5 text-[9.5px] font-medium transition ${
+                  className={`flex h-[54px] shrink-0 flex-col items-center justify-center gap-1 rounded px-2 text-[9px] font-medium leading-none transition ${
                     tool === 'select' ? 'bg-[#1d4ed8] text-white' : 'bg-[#101622] text-[#cbd5e1] hover:bg-[#1f293d]'
                   }`}
                 >
-                  <span className="text-[14px] leading-none">↖</span>
-                  <span className="mt-1">Select</span>
+                  <CadIcon name="select" size={20} />
+                  <span>Select</span>
                 </button>
-                <div className="grid shrink-0 grid-cols-5 gap-1">
-                  {ribbonBtn('move', 'Move', '✢', true)}
-                  {ribbonBtn('copy', 'Copy', '⧉', true)}
-                  {ribbonBtn('scale', 'Scale', '⤢', true)}
-                  {ribbonBtn('rotate', 'Rotate', '↻', true)}
-                  {ribbonBtn('mirror', 'Mirror', '◫', true)}
-                  {ribbonBtn('trim', 'Trim', '✂', true)}
-                  {ribbonBtn('extend', 'Extend', '⇥', true)}
-                  {ribbonBtn('fillet', 'Fillet', '╭', true)}
-                  {ribbonBtn('chamfer', 'Chamfer', '⟋', true)}
-                  {ribbonBtn('array', 'Array', '⊞', true)}
+                <div className="grid shrink-0 grid-cols-5 gap-0.5">
+                  {ribbonBtn('move', 'Move', 'move', true)}
+                  {ribbonBtn('copy', 'Copy', 'copy', true)}
+                  {ribbonBtn('scale', 'Scale', 'scale', true)}
+                  {ribbonBtn('rotate', 'Rotate', 'rotate', true)}
+                  {ribbonBtn('mirror', 'Mirror', 'mirror', true)}
+                  {ribbonBtn('trim', 'Trim', 'trim', true)}
+                  {ribbonBtn('extend', 'Extend', 'extend', true)}
+                  {ribbonBtn('fillet', 'Fillet', 'fillet', true)}
+                  {ribbonBtn('chamfer', 'Chamfer', 'chamfer', true)}
+                  {ribbonBtn('array', 'Array', 'array', true)}
                 </div>
               </>,
             )}
@@ -1196,72 +1770,79 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
             {ribbonPanel(
               'Draw',
               <div className="flex shrink-0 items-center gap-0.5">
-                {ribbonBtn('line', 'Line', '╱')}
-                {ribbonBtn('polyline', 'Polyline', '⌇')}
-                {ribbonBtn('circle', 'Circle', '◯')}
-                {ribbonBtn('arc', 'Arc', '⌒')}
-                {ribbonBtn('rect', 'Rect', '▭')}
-                {ribbonBtn('revcloud', 'Cloud', '☁')}
+                {ribbonBtn('line', 'Line', 'line')}
+                {ribbonBtn('polyline', 'Polyline', 'polyline')}
+                {ribbonBtn('circle', 'Circle', 'circle')}
+                {ribbonBtn('arc', 'Arc', 'arc')}
+                {ribbonBtn('rect', 'Rect', 'rect')}
+                {ribbonBtn('revcloud', 'Cloud', 'revcloud')}
               </div>,
             )}
 
             {ribbonPanel(
               'Annotation',
               <div className="flex shrink-0 items-center gap-0.5">
-                {ribbonBtn('text', 'Text', 'A')}
-                {ribbonBtn('dimension', 'Dimension', '↔')}
-                {ribbonBtn('leader', 'Leader', '↗')}
-                {ribbonBtn('table', 'Table', '▦')}
-                {ribbonActionBtn('DimStyle', () => setShowDimStyleDlg(true))}
+                {ribbonBtn('text', 'Text', 'text')}
+                {ribbonBtn('dimension', 'Dim', 'dimension')}
+                {ribbonBtn('leader', 'Leader', 'leader')}
+                {ribbonBtn('table', 'Table', 'table')}
+                {ribbonLargeBtn('Style', 'dimstyle', () => setShowDimStyleDlg(true), false, 'Dimension Style Manager')}
               </div>,
             )}
 
             {ribbonPanel(
               'Layers & Block',
-              <>
+              <div className="flex shrink-0 flex-col gap-0.5">
                 <select
                   value={doc.activeLayerId}
                   onChange={(e) => updateDoc((d) => ({ ...d, activeLayerId: e.target.value }))}
-                  className="shrink-0 rounded border border-[#2f394e] bg-[#0c1017] px-1.5 py-1 text-[10px] text-white"
+                  className="h-[26px] w-[112px] rounded border border-[#2f394e] bg-[#0c1017] px-1.5 text-[10px] text-white"
                 >
                   {doc.layers.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
                 </select>
-                {ribbonActionBtn('Insert', () => setShowInsertDlg(true))}
-                {ribbonActionBtn('Hatch', () => setShowHatchDlg(true))}
-              </>,
+                <div className="flex items-center gap-0.5">
+                  {ribbonActionBtn('Insert', 'insert', () => setShowInsertDlg(true))}
+                  {ribbonActionBtn('Hatch', 'hatch', () => setShowHatchDlg(true))}
+                </div>
+              </div>,
             )}
 
             {ribbonPanel(
               'Utilities',
-              <>
-                <button type="button" onClick={() => { setTool('matchprop'); setMatchSource(null); pushLog('MATCHPROP: click source object.') }} className={`shrink-0 rounded px-2 py-1 text-[9.5px] whitespace-nowrap ${tool === 'matchprop' ? 'bg-[#1d4ed8] text-white' : 'bg-[#1f293d] text-[#e2e8f0] hover:bg-[#2a3852]'}`}>Match</button>
-                {ribbonActionBtn('Group', handleGroupSelected)}
-                {ribbonActionBtn('Design Ctr', () => setShowDesignCenter(true))}
-              </>,
+              <div className="flex shrink-0 flex-col gap-0.5">
+                <div className="flex items-center gap-0.5">
+                  {ribbonActionBtn('Match', 'matchprop', () => { setTool('matchprop'); setMatchSource(null); pushLog('MATCHPROP: click source object.') }, tool === 'matchprop')}
+                  {ribbonActionBtn('Blockify', 'insert', handleRunBlockify, false, 'Auto-convert repeated geometry into blocks (BLOCKIFY)')}
+                </div>
+                <div className="flex items-center gap-0.5">
+                  {ribbonActionBtn('Guided', 'copy', () => { setTool('copyguided'); setGuidedState(null); setGuidedPreview(null); pushLog('COPYGUIDED: click an object near a wall/line.') }, tool === 'copyguided', 'CopyGuided: auto-align & auto-break walls (CG)')}
+                  {ribbonActionBtn('Design Ctr', 'design_center', () => setShowDesignCenter(true))}
+                </div>
+              </div>,
             )}
 
             {ribbonPanel(
               'Clipboard',
-              <>
-                {ribbonActionBtn('Copy', handleCopyClipboard)}
-                {ribbonActionBtn('Paste', handlePasteClipboard)}
-              </>,
+              <div className="flex shrink-0 flex-col gap-0.5">
+                {ribbonActionBtn('Copy', 'copy', handleCopyClipboard)}
+                {ribbonActionBtn('Paste', 'new', handlePasteClipboard)}
+              </div>,
             )}
 
             {ribbonPanel(
               'View / Output',
-              <>
-                {ribbonActionBtn('Fit', handleZoomExtents)}
-                <button
-                  type="button"
-                  onClick={() => handleSetVisualStyle(doc.visualStyle === '2D Wireframe' ? 'Shaded with Edges' : '2D Wireframe')}
-                  className={`shrink-0 rounded px-2 py-1 text-[9.5px] font-medium whitespace-nowrap ${doc.visualStyle !== '2D Wireframe' ? 'bg-[#1d4ed8] text-white' : 'bg-[#1f293d] text-[#93c5fd] hover:bg-[#2a3852]'}`}
-                >
-                  {doc.visualStyle === '2D Wireframe' ? '3D View' : '2D View'}
-                </button>
-                {ribbonActionBtn('Plot', () => setShowPlotModal(true), true)}
-                {ribbonActionBtn('DXF', () => void handleExportDxf())}
-              </>,
+              <div className="grid shrink-0 grid-cols-2 gap-0.5">
+                {ribbonActionBtn('Fit', 'fit', handleZoomExtents)}
+                {ribbonActionBtn(
+                  doc.visualStyle === '2D Wireframe' ? '3D' : '2D',
+                  'cube_3d',
+                  () => handleSetVisualStyle(doc.visualStyle === '2D Wireframe' ? 'Shaded with Edges' : '2D Wireframe'),
+                  doc.visualStyle !== '2D Wireframe',
+                  'Toggle 2D / 3D View',
+                )}
+                {ribbonActionBtn('Plot', 'plot', () => setShowPlotModal(true), true)}
+                {ribbonActionBtn('DXF', 'dxf', () => void handleExportDxf())}
+              </div>,
               true,
             )}
           </>
@@ -1269,77 +1850,111 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
 
         {ribbonTab === 'Insert' && (
           <>
-            {ribbonPanel('Blocks', <>{ribbonActionBtn('Insert Block…', () => setShowInsertDlg(true), true)}{ribbonActionBtn('Design Center', () => setShowDesignCenter(true))}{ribbonActionBtn('Tool Palettes', () => setShowLeftPalette(true))}</>)}
-            {ribbonPanel('Drawings & Files', <>{ribbonActionBtn('Open DXF / JSON', () => void handleOpenFile())}{ribbonActionBtn('New Drawing', handleNewDoc)}</>)}
-            {ribbonPanel('Templates', <>{ribbonActionBtn("30'×20' 2BHK", () => handleLoadTemplate('30x20'))}{ribbonActionBtn("36'×24' 3BHK", () => handleLoadTemplate('36x24'))}{ribbonActionBtn('15×10m Metric', () => handleLoadTemplate('15x10m'))}</>, true)}
+            {ribbonPanel('Blocks', <>{ribbonLargeBtn('Insert', 'insert', () => setShowInsertDlg(true), true, 'Insert Block')}{ribbonLargeBtn('Design Ctr', 'design_center', () => setShowDesignCenter(true))}{ribbonLargeBtn('Palettes', 'palettes', () => setShowLeftPalette(true))}{ribbonLargeBtn('BOM', 'table', () => setShowBomDlg(true), false, 'BOM / Block Schedule (BOM)')}</>)}
+            {ribbonPanel('References', <>{ribbonLargeBtn('XREF', 'design_center', () => setShowXrefDlg(true), doc.xrefs.length > 0, 'External Reference Underlays (XREF)')}{ribbonLargeBtn('Open', 'open', () => void handleOpenFile(), false, 'Open DXF / JSON')}{ribbonLargeBtn('New', 'new', handleNewDoc)}</>)}
+            {ribbonPanel('Templates', <>{ribbonLargeBtn("30'×20'", 'template', () => handleLoadTemplate('30x20'), false, "30'×20' 2BHK Plan")}{ribbonLargeBtn("36'×24'", 'template', () => handleLoadTemplate('36x24'), false, "36'×24' 3BHK Plan")}{ribbonLargeBtn('15×10m', 'template', () => handleLoadTemplate('15x10m'), false, '15×10m Metric 3BHK')}</>, true)}
           </>
         )}
 
         {ribbonTab === 'Annotate' && (
           <>
-            {ribbonPanel('Text', <>{ribbonBtn('text', 'Text', 'A')}{ribbonBtn('leader', 'Leader', '↗')}{ribbonBtn('table', 'Table', '▦')}</>)}
-            {ribbonPanel('Dimensions', <>{ribbonBtn('dimension', 'Linear', '↔')}{ribbonBtn('dim_aligned', 'Aligned', '⤢')}{ribbonBtn('dim_angular', 'Angular', '∠')}{ribbonActionBtn('DimStyle Manager', () => setShowDimStyleDlg(true), true)}</>)}
-            {ribbonPanel('Markup & Hatch', <>{ribbonBtn('revcloud', 'RevCloud', '☁')}{ribbonActionBtn('Hatch & Gradient', () => setShowHatchDlg(true))}</>, true)}
+            {ribbonPanel('Text', <>{ribbonBtn('text', 'Text', 'text')}{ribbonBtn('leader', 'Leader', 'leader')}{ribbonBtn('table', 'Table', 'table')}</>)}
+            {ribbonPanel('Dimensions', <>{ribbonBtn('dimension', 'Linear', 'dimension')}{ribbonBtn('dim_aligned', 'Aligned', 'dim_aligned')}{ribbonBtn('dim_angular', 'Angular', 'dim_angular')}{ribbonLargeBtn('DimStyle', 'dimstyle', () => setShowDimStyleDlg(true), true)}</>)}
+            {ribbonPanel('Markup & Hatch', <>{ribbonBtn('revcloud', 'RevCloud', 'revcloud')}{ribbonLargeBtn('Hatch', 'hatch', () => setShowHatchDlg(true))}</>, true)}
           </>
         )}
 
         {ribbonTab === 'Parametric' && (
           <>
-            {ribbonPanel('Drafting Aids', <>{ribbonActionBtn(`Ortho: ${settings.ortho ? 'ON' : 'OFF'} (F8)`, () => setSettings((s) => ({ ...s, ortho: !s.ortho })), settings.ortho)}{ribbonActionBtn(`OSNAP: ${settings.osnap ? 'ON' : 'OFF'} (F3)`, () => setSettings((s) => ({ ...s, osnap: !s.osnap })), settings.osnap)}{ribbonActionBtn(`Polar: ${settings.polar ? 'ON' : 'OFF'}`, () => setSettings((s) => ({ ...s, polar: !s.polar })), settings.polar)}</>)}
-            {ribbonPanel('Geometry Verify', <>{ribbonActionBtn('Audit Drawing', () => handleUtility('check'))}{ribbonActionBtn('List Entity', () => handleUtility('list'))}{onOpenExternalTab && ribbonActionBtn('Open Verify Suite ↗', () => onOpenExternalTab('verify'), true)}</>, true)}
+            {ribbonPanel(
+              'Geometric & Dim Constraints',
+              <div className="grid shrink-0 grid-cols-4 gap-0.5">
+                {ribbonActionBtn('Coinc.', 'osnap', () => handleAddConstraint('coincident'), false, 'Coincident endpoints (2 selected)')}
+                {ribbonActionBtn('Horiz', 'line', () => handleAddConstraint('horizontal'), false, 'Horizontal line (1 selected)')}
+                {ribbonActionBtn('Vert', 'line', () => handleAddConstraint('vertical'), false, 'Vertical line (1 selected)')}
+                {ribbonActionBtn('Fix', 'id_point', () => handleAddConstraint('fix'), false, 'Fix start point (1 selected)')}
+                {ribbonActionBtn('Par.', 'offset', () => handleAddConstraint('parallel'), false, 'Parallel lines (2 selected)')}
+                {ribbonActionBtn('Perp.', 'ortho', () => handleAddConstraint('perpendicular'), false, 'Perpendicular lines (2 selected)')}
+                {ribbonActionBtn('Equal', 'scale', () => handleAddConstraint('equal'), false, 'Equal length (2 selected)')}
+                {ribbonActionBtn('Dist', 'dimension', () => { setShowConstraintsDlg(true); handleAddConstraint('distance') }, false, 'Distance constraint')}
+              </div>,
+            )}
+            {ribbonPanel(
+              'Solver & MUC',
+              <div className="flex items-center gap-1">
+                {ribbonLargeBtn(
+                  activeSolve ? (activeSolve.status === 'conflict' ? 'MUC!' : activeSolve.status === 'fully' ? 'DOF 0' : `DOF ${activeSolve.dof}`) : 'Solve',
+                  'check',
+                  () => { setShowConstraintsDlg(true); handleSolveConstraints() },
+                  Boolean(activeSolve && activeSolve.status !== 'conflict') || !activeSolve,
+                  'Run 2D Constraint Solver & MUC Conflict Check (CSOLVE)',
+                )}
+                {ribbonLargeBtn(
+                  `Rules${doc.constraints?.length ? ` (${doc.constraints.length})` : ''}`,
+                  'list',
+                  () => setShowConstraintsDlg((v) => !v),
+                  showConstraintsDlg,
+                  'Open Parametric Constraints Drawer (CONS)',
+                )}
+              </div>,
+            )}
+            {ribbonPanel('Drafting', <div className="grid shrink-0 grid-cols-2 gap-0.5">{ribbonActionBtn('Ortho', 'ortho', () => setSettings((s) => ({ ...s, ortho: !s.ortho })), settings.ortho, 'Ortho Mode (F8)')}{ribbonActionBtn('OSNAP', 'osnap', () => setSettings((s) => ({ ...s, osnap: !s.osnap })), settings.osnap, 'Object Snap (F3)')}{ribbonActionBtn('Polar', 'polar', () => setSettings((s) => ({ ...s, polar: !s.polar })), settings.polar)}{ribbonActionBtn('Grid', 'grid', () => setSettings((s) => ({ ...s, grid: !s.grid })), settings.grid)}</div>)}
+            {ribbonPanel('Verify', <>{ribbonLargeBtn('Audit', 'check', () => handleUtility('check'))}{onOpenExternalTab && ribbonLargeBtn('Verify CI', 'verify', () => onOpenExternalTab('verify'), true)}</>, true)}
           </>
         )}
 
         {ribbonTab === 'View' && (
           <>
-            {ribbonPanel('Viewport Layout', <>{ribbonActionBtn('Single (1)', () => setVpMode('single'), vpMode === 'single')}{ribbonActionBtn('Split Vertical (2V)', () => setVpMode('2v'), vpMode === '2v')}{ribbonActionBtn('Split Horizontal (2H)', () => setVpMode('2h'), vpMode === '2h')}</>)}
-            {ribbonPanel('Visual Style', <>{ribbonActionBtn('2D Wireframe', () => handleSetVisualStyle('2D Wireframe'), doc.visualStyle === '2D Wireframe')}{ribbonActionBtn('Shaded w/ Edges', () => handleSetVisualStyle('Shaded with Edges'), doc.visualStyle === 'Shaded with Edges')}{ribbonActionBtn('Conceptual', () => handleSetVisualStyle('Conceptual'), doc.visualStyle === 'Conceptual')}{ribbonActionBtn('Realistic', () => handleSetVisualStyle('Realistic'), doc.visualStyle === 'Realistic')}</>)}
-            {ribbonPanel('Navigate', <>{ribbonActionBtn('Zoom Extents', handleZoomExtents)}{ribbonActionBtn('Toggle Palettes', () => setShowLeftPalette((s) => !s))}</>, true)}
+            {ribbonPanel('Model Viewports', <>{ribbonLargeBtn('Single', 'vp_1', () => setVpMode('single'), vpMode === 'single')}{ribbonLargeBtn('Split 2V', 'vp_2v', () => setVpMode('2v'), vpMode === '2v')}{ribbonLargeBtn('Split 2H', 'vp_2h', () => setVpMode('2h'), vpMode === '2h')}</>)}
+            {ribbonPanel('Visual Style', <>{ribbonLargeBtn('2D Wire', 'grid', () => handleSetVisualStyle('2D Wireframe'), doc.visualStyle === '2D Wireframe')}{ribbonLargeBtn('Shaded', 'cube_3d', () => handleSetVisualStyle('Shaded with Edges'), doc.visualStyle === 'Shaded with Edges')}{ribbonLargeBtn('Concept', 'cube_3d', () => handleSetVisualStyle('Conceptual'), doc.visualStyle === 'Conceptual')}{ribbonLargeBtn('Realistic', 'cube_3d', () => handleSetVisualStyle('Realistic'), doc.visualStyle === 'Realistic')}</>)}
+            {ribbonPanel('Navigate', <>{ribbonLargeBtn('Extents', 'fit', handleZoomExtents)}{ribbonLargeBtn('Palettes', 'palettes', () => setShowLeftPalette((s) => !s))}</>, true)}
           </>
         )}
 
         {ribbonTab === 'Manage' && (
           <>
-            {ribbonPanel('History', <>{ribbonActionBtn('Undo (Ctrl+Z)', handleUndo)}{ribbonActionBtn('Redo (Ctrl+Y)', handleRedo)}</>)}
-            {ribbonPanel('Standards', <>{ribbonActionBtn('DimStyle Manager', () => setShowDimStyleDlg(true))}{ribbonActionBtn('Hatch Dialog', () => setShowHatchDlg(true))}{ribbonActionBtn('AI Key Settings', () => setShowAiModal(true), true)}</>)}
-            {ribbonPanel('Performance', <>{ribbonActionBtn('Audit / Check', () => handleUtility('check'))}{onOpenExternalTab && ribbonActionBtn('Open Perf Profiler ↗', () => onOpenExternalTab('perf'))}</>, true)}
+            {ribbonPanel('History', <>{ribbonLargeBtn('Undo', 'undo', handleUndo)}{ribbonLargeBtn('Redo', 'redo', handleRedo)}</>)}
+            {ribbonPanel('Automation & Refs', <>{ribbonLargeBtn('Macro', 'ai', () => setShowMacroDlg(true), true, 'JS Macro & AutoLISP-lite Console (MACRO)')}{ribbonLargeBtn('XREF', 'design_center', () => setShowXrefDlg(true), doc.xrefs.length > 0, 'External Reference Manager (XREF)')}{ribbonLargeBtn('BOM', 'table', () => setShowBomDlg(true), false, 'BOM / Block Schedule (BOM)')}</>)}
+            {ribbonPanel('Standards', <>{ribbonLargeBtn('DimStyle', 'dimstyle', () => setShowDimStyleDlg(true))}{ribbonLargeBtn('Hatch', 'hatch', () => setShowHatchDlg(true))}{ribbonLargeBtn('AI Keys', 'ai', () => setShowAiModal(true))}</>)}
+            {ribbonPanel('Performance', <>{ribbonLargeBtn('Audit', 'check', () => handleUtility('check'))}{onOpenExternalTab && ribbonLargeBtn('Profiler', 'perf', () => onOpenExternalTab('perf'))}</>, true)}
           </>
         )}
 
         {ribbonTab === 'Output' && (
           <>
-            {ribbonPanel('Plot', <>{ribbonActionBtn('Plot - Model…', () => setShowPlotModal(true), true)}{ribbonActionBtn('Export Vector SVG', () => { setPlot((p) => ({ ...p, printer: 'svg' })); setShowPlotModal(true) })}{ribbonActionBtn('Export DXF R2000', () => void handleExportDxf())}</>)}
-            {ribbonPanel('Save & Share', <>{ribbonActionBtn('Save (.cadlab.json)', () => void handleSaveFile(false))}{ribbonActionBtn('Save As…', () => void handleSaveFile(true))}</>, true)}
+            {ribbonPanel('Plot & Export', <>{ribbonLargeBtn('Plot PDF', 'plot', () => setShowPlotModal(true), true)}{ribbonLargeBtn('Vector SVG', 'svg', () => { setPlot((p) => ({ ...p, printer: 'svg' })); setShowPlotModal(true) })}{ribbonLargeBtn('DXF R2000', 'dxf', () => void handleExportDxf())}</>)}
+            {ribbonPanel('Save', <>{ribbonLargeBtn('Save', 'save', () => void handleSaveFile(false))}{ribbonLargeBtn('Save As', 'new', () => void handleSaveFile(true))}</>, true)}
           </>
         )}
 
         {ribbonTab === 'Add-ins' && (
           <>
-            {ribbonPanel('AI Connections', <>{ribbonActionBtn('Configure AI Provider Key', () => setShowAiModal(true), true)}{ribbonActionBtn('AI Floor Plan Prompt…', () => handleUtility('ai'))}</>)}
-            {ribbonPanel('Interoperability', <>{onOpenExternalTab && ribbonActionBtn('Open Interop Hub ↗', () => onOpenExternalTab('interop'))}{onOpenExternalTab && ribbonActionBtn('Open Verify Suite ↗', () => onOpenExternalTab('verify'))}</>, true)}
+            {ribbonPanel('AI Assistant', <>{ribbonLargeBtn('AI Keys', 'ai', () => setShowAiModal(true), true)}{ribbonLargeBtn('AI Plan', 'template', () => handleUtility('ai'))}</>)}
+            {ribbonPanel('Engineering Suites', <>{onOpenExternalTab && ribbonLargeBtn('Interop', 'interop', () => onOpenExternalTab('interop'))}{onOpenExternalTab && ribbonLargeBtn('Verify', 'verify', () => onOpenExternalTab('verify'))}</>, true)}
           </>
         )}
 
         {ribbonTab === 'Collaborate' && (
           <>
-            {ribbonPanel('Local Revisions', <>{ribbonActionBtn('Save Snapshot', () => void handleSaveFile(false))}{ribbonActionBtn('Export DXF Share', () => void handleExportDxf())}</>)}
-            {ribbonPanel('Team Hub', <>{onOpenExternalTab && ribbonActionBtn('Open Collaboration Hub ↗', () => onOpenExternalTab('collab'), true)}</>, true)}
+            {ribbonPanel('Local Revisions', <>{ribbonLargeBtn('Snapshot', 'save', () => void handleSaveFile(false))}{ribbonLargeBtn('Share DXF', 'dxf', () => void handleExportDxf())}</>)}
+            {ribbonPanel('Team Hub', <>{onOpenExternalTab && ribbonLargeBtn('Collab Hub', 'collab', () => onOpenExternalTab('collab'), true)}</>, true)}
           </>
         )}
 
         {ribbonTab === 'Express Tools' && (
           <>
-            {ribbonPanel('Modify Fast', <>{ribbonActionBtn('Explode', handleExplodeSelected)}{ribbonActionBtn('Group', handleGroupSelected)}{ribbonBtn('offset', 'Offset', '◫', true)}</>)}
-            {ribbonPanel('Measure', <>{ribbonActionBtn('Distance', () => handleUtility('measure'))}{ribbonActionBtn('Area', () => handleUtility('area'))}{ribbonActionBtn('ID Point', () => handleUtility('id'))}</>, true)}
+            {ribbonPanel('Modify Fast', <>{ribbonLargeBtn('Blockify', 'insert', handleRunBlockify, true, 'Auto-convert repeated geometry into blocks')}{ribbonLargeBtn('Macro', 'ai', () => setShowMacroDlg(true), false, 'JS Macro & AutoLISP-lite Console')}{ribbonLargeBtn('Explode', 'explode', handleExplodeSelected)}{ribbonLargeBtn('Group', 'group', handleGroupSelected)}{ribbonBtn('offset', 'Offset', 'offset')}</>)}
+            {ribbonPanel('Measure', <>{ribbonLargeBtn('Dist', 'measure_dist', () => handleUtility('measure'))}{ribbonLargeBtn('Area', 'measure_area', () => handleUtility('area'))}{ribbonLargeBtn('ID Point', 'id_point', () => handleUtility('id'))}</>, true)}
           </>
         )}
 
         {ribbonTab === 'Featured Apps' && (
           <>
-            {ribbonPanel('Cad-Lab Suites', <>{onOpenExternalTab && ribbonActionBtn('3D Design View ↗', () => onOpenExternalTab('design'))}{onOpenExternalTab && ribbonActionBtn('Perf Profiler ↗', () => onOpenExternalTab('perf'))}{onOpenExternalTab && ribbonActionBtn('Interop Engine ↗', () => onOpenExternalTab('interop'))}{onOpenExternalTab && ribbonActionBtn('Verify CI ↗', () => onOpenExternalTab('verify'))}</>, true)}
+            {ribbonPanel('Cad-Lab Suites', <>{onOpenExternalTab && ribbonLargeBtn('3D Design', 'cube_3d', () => onOpenExternalTab('design'))}{onOpenExternalTab && ribbonLargeBtn('Perf', 'perf', () => onOpenExternalTab('perf'))}{onOpenExternalTab && ribbonLargeBtn('Interop', 'interop', () => onOpenExternalTab('interop'))}{onOpenExternalTab && ribbonLargeBtn('Verify', 'verify', () => onOpenExternalTab('verify'))}</>, true)}
           </>
         )}
       </section>
+      )}
 
       {/* Main 3-Column Body */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -1398,21 +2013,46 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
 
           {/* Interactive 2D/3D Canvas */}
           <div className="relative min-h-0 flex-1 overflow-hidden">
+            {doc.layout === 'Model' && (
             <div className="pointer-events-none absolute top-2 left-2.5 z-10 text-[10.5px] text-[#94a3b8]">
               [-][{doc.visualStyle === '2D Wireframe' ? 'Top' : '3D Iso'}][{doc.visualStyle}]
               {tool !== 'select' && <span className="ml-2 rounded bg-[#1d4ed8]/80 px-1.5 py-0.5 text-[9px] text-white">{tool.toUpperCase()}</span>}
               {snap && snap.kind !== 'grid' && <span className="ml-2 rounded bg-[#052e16]/90 px-1.5 py-0.5 text-[8.5px] text-[#4ade80]">{snap.kind.toUpperCase()}</span>}
             </div>
+            )}
 
-            {doc.entities.length === 0 && doc.visualStyle === '2D Wireframe' && (
-              <div className="absolute top-2.5 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border border-[#2d374c] bg-[#0e1420]/90 px-3 py-1 text-[10px] text-[#cbd5e1] shadow-lg">
-                <span>Blank canvas ready — start drawing:</span>
+            {doc.layout === 'Model' && doc.entities.length === 0 && doc.visualStyle === '2D Wireframe' && !['trim', 'fillet', 'chamfer', 'offset', 'array'].includes(tool) && (
+              <div className="absolute top-2.5 left-1/2 z-10 flex max-w-[calc(100%-210px)] -translate-x-1/2 flex-wrap items-center justify-center gap-1.5 rounded-full border border-[#2d374c] bg-[#0e1420]/90 px-3 py-1 text-[10px] text-[#cbd5e1] shadow-lg">
+                <span className="whitespace-nowrap">Blank canvas ready:</span>
                 <button type="button" onClick={() => { setTool('line'); setLastTool('line'); setDraftPoints([]); pushLog('Command: LINE — click points (type length + Enter, Esc/Right-click to stop).') }} className="rounded bg-[#1d4ed8] px-2 py-0.5 text-white hover:bg-[#2563eb]">Line</button>
                 <button type="button" onClick={() => { setTool('rect'); setLastTool('rect'); setDraftPoints([]) }} className="rounded bg-[#1e293b] px-2 py-0.5 hover:bg-[#334155]">Rect</button>
                 <button type="button" onClick={() => { setTool('circle'); setLastTool('circle'); setDraftPoints([]) }} className="rounded bg-[#1e293b] px-2 py-0.5 hover:bg-[#334155]">Circle</button>
-                <button type="button" onClick={() => setShowDesignCenter(true)} className="text-[#93c5fd] hover:underline">Examples</button>
+                <button type="button" onClick={() => setShowDesignCenter(true)} className="text-[#93c5fd] hover:underline">Templates</button>
               </div>
             )}
+
+            <ModifyToolBar
+              tool={tool}
+              state={modifyState}
+              pendingFirstId={pairPick?.id ?? null}
+              selectedCount={selectedIds.size}
+              units={doc.units}
+              shiftHeld={shiftHeld}
+              onChange={(patch) => setModifyState((s) => ({ ...s, ...patch }))}
+              onApplyArray={() => {
+                const sources = doc.entities.filter((e) => selectedIds.has(e.id))
+                const res = buildArrayEntities(sources, {
+                  mode: 'rect',
+                  rows: modifyState.arrayRows,
+                  cols: modifyState.arrayCols,
+                  rowSpacing: modifyState.arrayDy,
+                  colSpacing: modifyState.arrayDx,
+                })
+                if (res.clones.length) commitEntities([...doc.entities, ...res.clones], res.message)
+                else pushLog(res.message)
+              }}
+              onCancel={() => { setTool('select'); setPairPick(null); setTrimTrail([]) }}
+            />
 
             {/* Dynamic Input HUD beside cursor while drafting */}
             {cursorScreen && draftPoints.length > 0 && doc.visualStyle === '2D Wireframe' && (() => {
@@ -1437,35 +2077,54 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
               )
             })()}
 
-            {/* ViewCube + Compact Navigation Bar */}
-            <div className="absolute top-2.5 right-3 z-10 flex flex-col items-center gap-1 text-[9.5px] text-[#cbd5e1]">
-              <div className="relative grid h-[82px] w-[82px] place-items-center">
-                <span className="absolute top-0 text-[8.5px] font-semibold">N</span>
-                <span className="absolute bottom-0 text-[8.5px] font-semibold">S</span>
-                <span className="absolute left-0.5 text-[8.5px] font-semibold">W</span>
-                <span className="absolute right-0.5 text-[8.5px] font-semibold">E</span>
+            {/* AutoCAD 2026-style ViewCube + Crisp Vector Navigation Bar (Model Space only) */}
+            {doc.layout === 'Model' && (
+            <div className="absolute top-2 right-2.5 bottom-2 z-10 flex flex-col items-center gap-1 overflow-y-auto text-[9px] text-[#cbd5e1]">
+              <div className="relative grid h-[74px] w-[74px] shrink-0 place-items-center rounded-full border border-[#263145] bg-[#0c111a]/75 shadow-inner">
+                <span className="absolute top-0.5 text-[8px] font-bold tracking-wider text-[#93c5fd]">N</span>
+                <span className="absolute bottom-0.5 text-[8px] font-semibold text-[#94a3b8]">S</span>
+                <span className="absolute left-1.5 text-[8px] font-semibold text-[#94a3b8]">W</span>
+                <span className="absolute right-1.5 text-[8px] font-semibold text-[#94a3b8]">E</span>
                 <button
                   type="button"
+                  title="Toggle 2D TOP / 3D ISO View"
                   onClick={() => handleSetVisualStyle(doc.visualStyle === '2D Wireframe' ? 'Shaded with Edges' : '2D Wireframe')}
-                  className="grid h-11 w-11 place-items-center rounded border border-[#4f5d78] bg-[#1e2636]/95 font-semibold shadow-lg hover:border-[#3b82f6] hover:text-white"
+                  className="grid h-10 w-10 place-items-center rounded-md border border-[#566987] bg-gradient-to-b from-[#253147] to-[#172030] text-[9.5px] font-bold tracking-wide text-white shadow-lg transition hover:border-[#38bdf8] hover:from-[#2c3c58]"
                 >
                   {doc.visualStyle === '2D Wireframe' ? 'TOP' : 'ISO'}
                 </button>
               </div>
-              <span className="rounded border border-[#334155] bg-[#121722] px-1.5 py-0.5 text-[8.5px]">WCS ▾</span>
-              <div className="mt-1 flex flex-col gap-0.5 rounded border border-[#2d374c] bg-[#0e1420]/90 p-0.5 text-[9.5px] shadow-lg">
-                <button type="button" title="Zoom In" onClick={() => setCam((c) => ({ ...c, scale: Math.min(120, c.scale * 1.2) }))} className="rounded px-1.5 py-0.5 hover:bg-[#1e3a5f]">+</button>
-                <button type="button" title="Zoom Out" onClick={() => setCam((c) => ({ ...c, scale: Math.max(4, c.scale * 0.82) }))} className="rounded px-1.5 py-0.5 hover:bg-[#1e3a5f]">−</button>
-                <button type="button" title="Zoom Extents" onClick={handleZoomExtents} className="rounded px-1.5 py-0.5 hover:bg-[#1e3a5f]">⊡</button>
-                <button type="button" title="Pan" onClick={() => setTool((t) => (t === 'pan' ? 'select' : 'pan'))} className={`rounded px-1.5 py-0.5 ${tool === 'pan' ? 'bg-[#1d4ed8] text-white' : 'hover:bg-[#1e3a5f]'}`}>✋</button>
-                <button type="button" title="Single Viewport" onClick={() => setVpMode('single')} className={`rounded px-1 py-0.5 text-[8px] ${vpMode === 'single' ? 'bg-[#1e3a5f] text-[#93c5fd]' : 'hover:bg-[#1e3a5f]'}`}>1</button>
-                <button type="button" title="2 Vertical Viewports (2D + 3D)" onClick={() => setVpMode('2v')} className={`rounded px-1 py-0.5 text-[8px] ${vpMode === '2v' ? 'bg-[#1e3a5f] text-[#93c5fd]' : 'hover:bg-[#1e3a5f]'}`}>2V</button>
-                <button type="button" title="2 Horizontal Viewports (2D + 3D)" onClick={() => setVpMode('2h')} className={`rounded px-1 py-0.5 text-[8px] ${vpMode === '2h' ? 'bg-[#1e3a5f] text-[#93c5fd]' : 'hover:bg-[#1e3a5f]'}`}>2H</button>
+              <span className="shrink-0 rounded border border-[#334155] bg-[#121722]/95 px-2 py-0.5 text-[8px] font-medium tracking-wide text-[#cbd5e1]">WCS ▾</span>
+              <div className="flex shrink-0 flex-col gap-0.5 rounded-md border border-[#2d374c] bg-[#0e1420]/95 p-0.5 shadow-xl">
+                <button type="button" title="Zoom In" onClick={() => setCam((c) => ({ ...c, scale: Math.min(120, c.scale * 1.2) }))} className="grid h-6 w-6 place-items-center rounded text-[#cbd5e1] hover:bg-[#1e3a5f] hover:text-white"><CadIcon name="zoom_in" size={14} /></button>
+                <button type="button" title="Zoom Out" onClick={() => setCam((c) => ({ ...c, scale: Math.max(4, c.scale * 0.82) }))} className="grid h-6 w-6 place-items-center rounded text-[#cbd5e1] hover:bg-[#1e3a5f] hover:text-white"><CadIcon name="zoom_out" size={14} /></button>
+                <button type="button" title="Zoom Extents" onClick={handleZoomExtents} className="grid h-6 w-6 place-items-center rounded text-[#cbd5e1] hover:bg-[#1e3a5f] hover:text-white"><CadIcon name="fit" size={14} /></button>
+                <button type="button" title="Pan" onClick={() => setTool((t) => (t === 'pan' ? 'select' : 'pan'))} className={`grid h-6 w-6 place-items-center rounded ${tool === 'pan' ? 'bg-[#1d4ed8] text-white' : 'text-[#cbd5e1] hover:bg-[#1e3a5f] hover:text-white'}`}><CadIcon name="pan" size={14} /></button>
+                <div className="my-0.5 h-px bg-[#243044]" />
+                <button type="button" title="Single Viewport" onClick={() => setVpMode('single')} className={`grid h-6 w-6 place-items-center rounded ${vpMode === 'single' ? 'bg-[#1e3a5f] text-white' : 'text-[#94a3b8] hover:bg-[#1e3a5f] hover:text-white'}`}><CadIcon name="vp_1" size={14} /></button>
+                <button type="button" title="2 Vertical Viewports (2D + 3D)" onClick={() => setVpMode('2v')} className={`grid h-6 w-6 place-items-center rounded ${vpMode === '2v' ? 'bg-[#1e3a5f] text-white' : 'text-[#94a3b8] hover:bg-[#1e3a5f] hover:text-white'}`}><CadIcon name="vp_2v" size={14} /></button>
+                <button type="button" title="2 Horizontal Viewports (2D + 3D)" onClick={() => setVpMode('2h')} className={`grid h-6 w-6 place-items-center rounded ${vpMode === '2h' ? 'bg-[#1e3a5f] text-white' : 'text-[#94a3b8] hover:bg-[#1e3a5f] hover:text-white'}`}><CadIcon name="vp_2h" size={14} /></button>
               </div>
             </div>
+            )}
 
-            <div className={`grid h-full w-full ${vpMode === '2v' ? 'grid-cols-2 divide-x divide-[#2d374c]' : vpMode === '2h' ? 'grid-rows-2 divide-y divide-[#2d374c]' : 'grid-cols-1'}`}>
-            {doc.visualStyle !== '2D Wireframe' && doc.layout === 'Model' && vpMode === 'single' ? (
+            <div className={`grid h-full w-full ${vpMode === '2v' && doc.layout === 'Model' ? 'grid-cols-2 divide-x divide-[#2d374c]' : vpMode === '2h' && doc.layout === 'Model' ? 'grid-rows-2 divide-y divide-[#2d374c]' : 'grid-cols-1'}`}>
+            {doc.layout !== 'Model' ? (
+              <PaperSpaceView
+                doc={doc}
+                sheet={getSheetMeta(doc, doc.layout)}
+                plotTable={activePlotTable}
+                onUpdateSheet={(nextSheet) =>
+                  updateDoc((d) => ({
+                    ...d,
+                    dirty: true,
+                    layoutsMeta: { ...(d.layoutsMeta ?? {}), [nextSheet.layout]: nextSheet },
+                  }))
+                }
+                onOpenPlot={() => setShowPlotModal(true)}
+                onBatchPublish={handleBatchPublish}
+              />
+            ) : doc.visualStyle !== '2D Wireframe' && doc.layout === 'Model' && vpMode === 'single' ? (
               <CadViewport3D doc={doc} selectedIds={selectedIds} onSelect={(id) => setSelectedIds(id ? new Set([id]) : new Set())} />
             ) : (
               <svg
@@ -1473,10 +2132,11 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
                 viewBox={`${vb.x} ${-vb.y - vb.h} ${vb.w} ${vb.h}`}
                 onPointerMove={handleCanvasPointerMove}
                 onPointerDown={handleCanvasPointerDown}
-                onPointerUp={() => { panDragRef.current = null; gripDragRef.current = null; finishMarqueeSelect() }}
-                onPointerLeave={() => { panDragRef.current = null; gripDragRef.current = null; setCursorScreen(null) }}
+                onPointerUp={(ev) => finishPointerInteractions(ev)}
+                onPointerLeave={(ev) => { finishPointerInteractions(ev); setCursorScreen(null); if (quadTimerRef.current) window.clearTimeout(quadTimerRef.current) }}
                 onContextMenu={(e) => {
                   e.preventDefault()
+                  if (gestureWheel) return
                   if (draftPoints.length >= 2 && ['polyline', 'spline', 'measure_area'].includes(tool)) {
                     finishMultiPoint()
                   } else if (tool !== 'select') {
@@ -1549,11 +2209,35 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
                     </g>
                   )}
 
+                  {doc.xrefs.filter((xr) => xr.visible && xr.entities?.length).map((xr) => (
+                    <g key={xr.id} opacity={xr.opacity} pointerEvents="none">
+                      {(xr.entities ?? []).map((e) => {
+                        const xc = '#94a3b8'
+                        if (e.type === 'line') return <line key={`${xr.id}_${e.id}`} x1={e.x} y1={e.y} x2={e.x2} y2={e.y2} stroke={xc} strokeWidth={0.07} />
+                        if (e.type === 'rect') return <rect key={`${xr.id}_${e.id}`} x={e.x} y={e.y} width={e.w} height={e.h} fill="none" stroke={xc} strokeWidth={0.07} />
+                        if (e.type === 'circle') return <circle key={`${xr.id}_${e.id}`} cx={e.x} cy={e.y} r={e.r} fill="none" stroke={xc} strokeWidth={0.07} />
+                        if (e.type === 'ellipse') return <ellipse key={`${xr.id}_${e.id}`} cx={e.x} cy={e.y} rx={e.rx} ry={e.ry} fill="none" stroke={xc} strokeWidth={0.07} />
+                        if (e.type === 'arc') {
+                          const r = e.r ?? 2, sa = e.startAngle ?? 0, ea = e.endAngle ?? Math.PI / 2
+                          const large = normalizeAngle(ea - sa) > Math.PI ? 1 : 0
+                          return <path key={`${xr.id}_${e.id}`} d={`M ${(e.x ?? 0) + r * Math.cos(sa)} ${(e.y ?? 0) + r * Math.sin(sa)} A ${r} ${r} 0 ${large} 1 ${(e.x ?? 0) + r * Math.cos(ea)} ${(e.y ?? 0) + r * Math.sin(ea)}`} fill="none" stroke={xc} strokeWidth={0.07} />
+                        }
+                        if ((e.type === 'polyline' || e.type === 'polygon' || e.type === 'spline') && e.points?.length) {
+                          const dStr = e.points.map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ') + (e.closed ? ' Z' : '')
+                          return <path key={`${xr.id}_${e.id}`} d={dStr} fill="none" stroke={xc} strokeWidth={0.07} />
+                        }
+                        if (e.type === 'text') return <text key={`${xr.id}_${e.id}`} x={e.x} y={-(e.y ?? 0)} transform="scale(1, -1)" textAnchor="middle" fill={xc} fontSize={e.fontSize ?? 0.7}>{e.text}</text>
+                        return null
+                      })}
+                    </g>
+                  ))}
+
                   {doc.entities.filter((e) => visibleLayerIds.has(e.layerId)).map((e) => {
                     const isSel = selectedIds.has(e.id)
-                    const c = isSel ? '#38bdf8' : resolveColor(e, doc.layers)
+                    const isPaired = pairPick?.id === e.id
+                    const c = isPaired ? '#fbbf24' : isSel ? '#38bdf8' : resolveColor(e, doc.layers)
                     const dash = resolveLinetype(e, doc.layers)
-                    const sw = isSel ? 0.14 : Math.max(0.065, (settings.lwDisplay ? resolveLineweight(e, doc.layers) : 0.2) * 0.22)
+                    const sw = isPaired || isSel ? 0.14 : Math.max(0.065, (settings.lwDisplay ? resolveLineweight(e, doc.layers) : 0.2) * 0.22)
 
                     if (e.type === 'line') return <line key={e.id} x1={e.x} y1={e.y} x2={e.x2} y2={e.y2} stroke={c} strokeWidth={sw} strokeDasharray={dash} />
                     if (e.type === 'leader') return (
@@ -1601,7 +2285,8 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
                     if (e.type === 'ellipse') return <ellipse key={e.id} cx={e.x} cy={e.y} rx={e.rx} ry={e.ry} fill="none" stroke={c} strokeWidth={sw} />
                     if (e.type === 'arc') {
                       const r = e.r ?? 2, sa = e.startAngle ?? 0, ea = e.endAngle ?? Math.PI / 2
-                      return <path key={e.id} d={`M ${(e.x ?? 0) + r * Math.cos(sa)} ${(e.y ?? 0) + r * Math.sin(sa)} A ${r} ${r} 0 0 1 ${(e.x ?? 0) + r * Math.cos(ea)} ${(e.y ?? 0) + r * Math.sin(ea)}`} fill="none" stroke={c} strokeWidth={sw} />
+                      const large = normalizeAngle(ea - sa) > Math.PI ? 1 : 0
+                      return <path key={e.id} d={`M ${(e.x ?? 0) + r * Math.cos(sa)} ${(e.y ?? 0) + r * Math.sin(sa)} A ${r} ${r} 0 ${large} 1 ${(e.x ?? 0) + r * Math.cos(ea)} ${(e.y ?? 0) + r * Math.sin(ea)}`} fill="none" stroke={c} strokeWidth={sw} />
                     }
                     if ((e.type === 'polyline' || e.type === 'polygon' || e.type === 'spline') && e.points?.length) {
                       const dStr = e.points.map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ') + (e.closed ? ' Z' : '')
@@ -1629,17 +2314,45 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
                         </g>
                       )
                     }
+                    if (e.type === 'hatch' && e.points?.length) {
+                      const d = buildHatchSvgPath(e.points, e.holes ?? [])
+                      const hc = isSel ? '#38bdf8' : e.hatchColor || c
+                      const fill = e.hatchPattern === 'solid' ? hc : 'none'
+                      return (
+                        <g key={e.id}>
+                          <path d={d} fill={fill} fillOpacity={e.hatchPattern === 'solid' ? 0.55 : 0} fillRule="evenodd" stroke={hc} strokeWidth={0.07} strokeDasharray="0.2 0.14" />
+                          {(e.hatchLines ?? []).map((seg, idx) => (
+                            <line key={idx} x1={seg.x1} y1={seg.y1} x2={seg.x2} y2={seg.y2} stroke={hc} strokeWidth={0.055} opacity={0.85} />
+                          ))}
+                        </g>
+                      )
+                    }
                     if (e.type === 'block') {
-                      const def = getBlockDef(e.blockName)
+                      const def = getBlockDef(e.blockName, doc.customBlocks)
                       if (!def) return null
                       const sc = e.scale ?? 1
+                      const vis = e.visibilityState
+                      const shapes =
+                        e.blockName === 'Door' && vis === 'Closed'
+                          ? def.shapes.filter((s) => s.kind !== 'arc')
+                          : def.shapes
                       return (
                         <g key={e.id} transform={`translate(${e.x ?? 0}, ${e.y ?? 0}) rotate(${((e.rotation ?? 0) * 180) / Math.PI}) scale(${sc})`}>
-                          {def.shapes.map((s, idx) =>
+                          {shapes.map((s, idx) =>
                             s.kind === 'rect' ? <rect key={idx} x={s.x} y={s.y} width={s.w} height={s.h} fill={s.fill ?? 'none'} stroke={c} strokeWidth={0.07 / sc} />
                               : s.kind === 'circle' ? <circle key={idx} cx={s.cx} cy={s.cy} r={s.r} fill={s.fill ?? 'none'} stroke={c} strokeWidth={0.07 / sc} />
                                 : s.kind === 'line' ? <line key={idx} x1={s.x1} y1={s.y1} x2={s.x2} y2={s.y2} stroke={c} strokeWidth={0.065 / sc} strokeDasharray={s.dashed ? '0.09 0.07' : undefined} />
                                   : <path key={idx} d={blockArcPath(s.cx, s.cy, s.r, s.startDeg, s.endDeg)} fill="none" stroke={c} strokeWidth={0.065 / sc} />,
+                          )}
+                          {e.blockName === 'Door' && vis === 'Closed' && (
+                            <line x1={0} y1={0} x2={def.w} y2={0} stroke={c} strokeWidth={0.09 / sc} />
+                          )}
+                          {e.blockName === 'Door' && vis === 'Double Swing' && (
+                            <g transform={`translate(${def.w}, 0) scale(-1, 1)`}>
+                              {def.shapes.filter((s) => s.kind === 'arc').map((s, idx) => (
+                                <path key={`ds_${idx}`} d={blockArcPath(s.cx, s.cy, s.r, s.startDeg, s.endDeg)} fill="none" stroke={c} strokeWidth={0.06 / sc} strokeDasharray="0.1 0.08" />
+                              ))}
+                            </g>
                           )}
                         </g>
                       )
@@ -1647,19 +2360,46 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
                     return null
                   })}
 
+                  {activeSolve && (doc.constraints?.length ?? 0) > 0 && (
+                    <g pointerEvents="none">
+                      {doc.entities.map((e) => {
+                        const st = activeSolve.entityStatus[e.id]
+                        if (!st) return null
+                        const hc = st === 'conflict' ? '#ef4444' : st === 'fully' ? '#22c55e' : '#38bdf8'
+                        const dash = st === 'conflict' ? '0.4 0.25' : undefined
+                        if (e.type === 'line') return <line key={`cs_${e.id}`} x1={e.x} y1={e.y} x2={e.x2} y2={e.y2} stroke={hc} strokeWidth={0.28} strokeOpacity={0.62} strokeDasharray={dash} />
+                        if (e.type === 'circle' || e.type === 'arc') return <circle key={`cs_${e.id}`} cx={e.x} cy={e.y} r={e.r} fill="none" stroke={hc} strokeWidth={0.26} strokeOpacity={0.62} strokeDasharray={dash} />
+                        if (e.type === 'rect') return <rect key={`cs_${e.id}`} x={e.x} y={e.y} width={e.w} height={e.h} fill="none" stroke={hc} strokeWidth={0.26} strokeOpacity={0.62} strokeDasharray={dash} />
+                        return null
+                      })}
+                      {(doc.constraints ?? []).map((cn) => {
+                        const pt = constraintAnchorPoint(cn, doc.entities)
+                        if (!pt) return null
+                        const isMuc = activeSolve.mucIds.includes(cn.id)
+                        const tag = cn.type.slice(0, 4).toUpperCase()
+                        return (
+                          <g key={`cb_${cn.id}`} transform={`translate(${pt.x}, ${pt.y})`}>
+                            <rect x={-1.0} y={-0.38} width={2.0} height={0.76} rx={0.2} fill={isMuc ? '#7f1d1d' : '#0f172a'} stroke={isMuc ? '#ef4444' : '#38bdf8'} strokeWidth={0.07} />
+                            <text x={0} y={0.14} transform="scale(1, -1)" textAnchor="middle" fill={isMuc ? '#fecaca' : '#e2e8f0'} fontSize={0.42} fontWeight="700">{tag}</text>
+                          </g>
+                        )
+                      })}
+                    </g>
+                  )}
+
                   {selectedEntity && (
                     <g>
                       {selectedEntity.type === 'line' && (
                         <>
-                          <rect x={(selectedEntity.x ?? 0) - 0.3} y={(selectedEntity.y ?? 0) - 0.3} width={0.6} height={0.6} fill="#38bdf8" stroke="#fff" strokeWidth={0.06} className="cursor-move" onPointerDown={(ev) => { ev.stopPropagation(); gripDragRef.current = { entityId: selectedEntity.id, grip: 'p1' } }} />
-                          <rect x={(selectedEntity.x2 ?? 0) - 0.3} y={(selectedEntity.y2 ?? 0) - 0.3} width={0.6} height={0.6} fill="#38bdf8" stroke="#fff" strokeWidth={0.06} className="cursor-move" onPointerDown={(ev) => { ev.stopPropagation(); gripDragRef.current = { entityId: selectedEntity.id, grip: 'p2' } }} />
+                          <rect x={(selectedEntity.x ?? 0) - 0.3} y={(selectedEntity.y ?? 0) - 0.3} width={0.6} height={0.6} fill="#38bdf8" stroke="#fff" strokeWidth={0.06} className="cursor-move" onPointerDown={(ev) => { ev.stopPropagation(); gripStartEntitiesRef.current = doc.entities; gripDragRef.current = { entityId: selectedEntity.id, grip: 'p1' } }} />
+                          <rect x={(selectedEntity.x2 ?? 0) - 0.3} y={(selectedEntity.y2 ?? 0) - 0.3} width={0.6} height={0.6} fill="#38bdf8" stroke="#fff" strokeWidth={0.06} className="cursor-move" onPointerDown={(ev) => { ev.stopPropagation(); gripStartEntitiesRef.current = doc.entities; gripDragRef.current = { entityId: selectedEntity.id, grip: 'p2' } }} />
                         </>
                       )}
                       {selectedEntity.type === 'rect' && (
-                        <rect x={(selectedEntity.x ?? 0) + (selectedEntity.w ?? 0) - 0.3} y={(selectedEntity.y ?? 0) + (selectedEntity.h ?? 0) - 0.3} width={0.6} height={0.6} fill="#38bdf8" stroke="#fff" strokeWidth={0.06} className="cursor-nwse-resize" onPointerDown={(ev) => { ev.stopPropagation(); gripDragRef.current = { entityId: selectedEntity.id, grip: 'br' } }} />
+                        <rect x={(selectedEntity.x ?? 0) + (selectedEntity.w ?? 0) - 0.3} y={(selectedEntity.y ?? 0) + (selectedEntity.h ?? 0) - 0.3} width={0.6} height={0.6} fill="#38bdf8" stroke="#fff" strokeWidth={0.06} className="cursor-nwse-resize" onPointerDown={(ev) => { ev.stopPropagation(); gripStartEntitiesRef.current = doc.entities; gripDragRef.current = { entityId: selectedEntity.id, grip: 'br' } }} />
                       )}
                       {selectedEntity.type === 'circle' && (
-                        <rect x={(selectedEntity.x ?? 0) + (selectedEntity.r ?? 1) - 0.3} y={(selectedEntity.y ?? 0) - 0.3} width={0.6} height={0.6} fill="#38bdf8" stroke="#fff" strokeWidth={0.06} className="cursor-ew-resize" onPointerDown={(ev) => { ev.stopPropagation(); gripDragRef.current = { entityId: selectedEntity.id, grip: 'r' } }} />
+                        <rect x={(selectedEntity.x ?? 0) + (selectedEntity.r ?? 1) - 0.3} y={(selectedEntity.y ?? 0) - 0.3} width={0.6} height={0.6} fill="#38bdf8" stroke="#fff" strokeWidth={0.06} className="cursor-ew-resize" onPointerDown={(ev) => { ev.stopPropagation(); gripStartEntitiesRef.current = doc.entities; gripDragRef.current = { entityId: selectedEntity.id, grip: 'r' } }} />
                       )}
                     </g>
                   )}
@@ -1704,17 +2444,69 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
                     />
                   )}
 
-                  {snap && snap.kind !== 'grid' && (
-                    snap.kind === 'midpoint'
-                      ? <polygon points={`${snap.point.x},${snap.point.y + 0.36} ${snap.point.x - 0.34},${snap.point.y - 0.26} ${snap.point.x + 0.34},${snap.point.y - 0.26}`} fill="none" stroke="#4ade80" strokeWidth={0.1} />
-                      : snap.kind === 'center'
-                        ? <circle cx={snap.point.x} cy={snap.point.y} r={0.34} fill="none" stroke="#4ade80" strokeWidth={0.1} />
-                        : <rect x={snap.point.x - 0.32} y={snap.point.y - 0.32} width={0.64} height={0.64} fill="none" stroke="#4ade80" strokeWidth={0.1} />
+                  {guidedPreview?.guide && (
+                    <line
+                      x1={guidedPreview.guide.a.x}
+                      y1={guidedPreview.guide.a.y}
+                      x2={guidedPreview.guide.b.x}
+                      y2={guidedPreview.guide.b.y}
+                      stroke="#f59e0b"
+                      strokeWidth={0.18}
+                      strokeDasharray="0.55 0.3"
+                      opacity={0.9}
+                    />
                   )}
+                  {guidedPreview && guidedPreview.copies.map((cp) => {
+                    if (cp.type === 'rect') return <rect key={cp.id} x={cp.x} y={cp.y} width={cp.w} height={cp.h} fill="rgba(245,158,11,0.18)" stroke="#f59e0b" strokeWidth={0.12} strokeDasharray="0.3 0.2" />
+                    if (cp.type === 'line') return <line key={cp.id} x1={cp.x} y1={cp.y} x2={cp.x2} y2={cp.y2} stroke="#f59e0b" strokeWidth={0.14} strokeDasharray="0.3 0.2" />
+                    if (cp.type === 'circle') return <circle key={cp.id} cx={cp.x} cy={cp.y} r={cp.r} fill="rgba(245,158,11,0.14)" stroke="#f59e0b" strokeWidth={0.12} />
+                    if (cp.type === 'block') return <circle key={cp.id} cx={cp.x} cy={cp.y} r={0.8} fill="rgba(245,158,11,0.22)" stroke="#f59e0b" strokeWidth={0.12} />
+                    return null
+                  })}
+
+                  {trimTrail.length >= 2 && (
+                    <polyline
+                      points={trimTrail.map((p) => `${p.x},${p.y}`).join(' ')}
+                      fill="none"
+                      stroke={shiftHeld ? '#4ade80' : '#ef4444'}
+                      strokeWidth={0.14}
+                      strokeDasharray="0.45 0.25"
+                      opacity={0.9}
+                    />
+                  )}
+
+                  {snap?.guideLine && (
+                    <line
+                      x1={snap.guideLine.a.x}
+                      y1={snap.guideLine.a.y}
+                      x2={snap.guideLine.b.x}
+                      y2={snap.guideLine.b.y}
+                      stroke={snap.kind === 'perpendicular' ? '#38bdf8' : snap.kind === 'tangent' ? '#e879f9' : '#86efac'}
+                      strokeWidth={0.08}
+                      strokeDasharray="0.35 0.22"
+                      opacity={0.85}
+                    />
+                  )}
+
+                  {snap && snap.kind !== 'grid' && (() => {
+                    const x = snap.point.x
+                    const y = snap.point.y
+                    const s = Math.max(0.24, 6 / cam.scale)
+                    const sw = Math.max(0.06, 1.8 / cam.scale)
+                    if (snap.kind === 'midpoint') return <polygon points={`${x},${y + s * 1.1} ${x - s},${y - s * 0.8} ${x + s},${y - s * 0.8}`} fill="none" stroke="#22d3ee" strokeWidth={sw} />
+                    if (snap.kind === 'center') return <circle cx={x} cy={y} r={s} fill="none" stroke="#34d399" strokeWidth={sw} />
+                    if (snap.kind === 'quadrant') return <polygon points={`${x},${y + s} ${x + s},${y} ${x},${y - s} ${x - s},${y}`} fill="none" stroke="#4ade80" strokeWidth={sw} />
+                    if (snap.kind === 'intersection') return <g stroke="#fbbf24" strokeWidth={sw * 1.15}><line x1={x - s} y1={y - s} x2={x + s} y2={y + s} /><line x1={x - s} y1={y + s} x2={x + s} y2={y - s} /></g>
+                    if (snap.kind === 'perpendicular') return <g fill="none" stroke="#38bdf8" strokeWidth={sw * 1.1}><line x1={x - s} y1={y - s} x2={x + s} y2={y - s} /><line x1={x - s} y1={y - s} x2={x - s} y2={y + s} /><polyline points={`${x - s},${y - s * 0.2} ${x - s * 0.2},${y - s * 0.2} ${x - s * 0.2},${y - s}`} /></g>
+                    if (snap.kind === 'tangent') return <g fill="none" stroke="#e879f9" strokeWidth={sw}><circle cx={x} cy={y} r={s * 0.78} /><line x1={x - s} y1={y + s * 0.85} x2={x + s} y2={y + s * 0.85} /></g>
+                    if (snap.kind === 'nearest') return <polygon points={`${x - s},${y + s} ${x + s},${y + s} ${x - s},${y - s} ${x + s},${y - s}`} fill="none" stroke="#a3e635" strokeWidth={sw} />
+                    if (snap.kind === 'extension') return <g stroke="#86efac" strokeWidth={sw}><line x1={x - s} y1={y} x2={x + s} y2={y} /><line x1={x} y1={y - s} x2={x} y2={y + s} /></g>
+                    return <rect x={x - s} y={y - s} width={s * 2} height={s * 2} fill="none" stroke="#4ade80" strokeWidth={sw} />
+                  })()}
                 </g>
               </svg>
             )}
-            {vpMode !== 'single' && (
+            {vpMode !== 'single' && doc.layout === 'Model' && (
               <div className="relative h-full w-full min-h-0 bg-[#0d1016]">
                 <span className="pointer-events-none absolute top-2 left-2 z-10 rounded bg-[#0b0e14]/80 px-1.5 py-0.5 text-[9px] text-[#93c5fd]">Live 3D Iso</span>
                 <CadViewport3D doc={{ ...doc, visualStyle: doc.visualStyle === '2D Wireframe' ? 'Shaded with Edges' : doc.visualStyle }} selectedIds={selectedIds} onSelect={(id) => setSelectedIds(id ? new Set([id]) : new Set())} />
@@ -1734,8 +2526,11 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
                     : ['move right 2', 'color #38bdf8', 'delete']
               return (
                 <div
-                  className="fixed z-40 w-80 rounded-xl border border-[#3b82f6]/80 bg-[#121722]/96 p-3 text-xs shadow-2xl backdrop-blur-md"
-                  style={{ left: Math.min(Math.max(12, inlineEdit.x), window.innerWidth - 336), top: Math.min(Math.max(44, inlineEdit.y), window.innerHeight - 190) }}
+                  role="dialog"
+                  aria-modal="false"
+                  aria-label="Inline Element Edit"
+                  className="fixed z-40 max-h-[calc(100vh-80px)] w-80 max-w-[calc(100vw-24px)] overflow-y-auto rounded-xl border border-[#3b82f6]/80 bg-[#121722]/96 p-3 text-xs shadow-2xl backdrop-blur-md"
+                  style={{ left: Math.max(12, Math.min(inlineEdit.x, window.innerWidth - 336)), top: Math.max(44, Math.min(inlineEdit.y, window.innerHeight - 210)) }}
                 >
                   <div className="mb-1.5 flex items-start justify-between gap-2">
                     <div className="min-w-0">
@@ -1820,12 +2615,12 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
 
             {showPlotModal && (
               <div className="fixed inset-0 z-50 grid place-items-center bg-black/75 p-6" onClick={() => setShowPlotModal(false)}>
-                <div role="dialog" aria-modal="true" aria-label={`Plot - Model (${doc.name})`} className="flex h-[78vh] w-[min(92vw,760px)] flex-col rounded-lg border border-[#3b475f] bg-[#141923] p-4 text-xs shadow-2xl" onClick={(e) => e.stopPropagation()}>
+                <div role="dialog" aria-modal="true" aria-label={`Plot - Model (${doc.name})`} className="flex h-[84vh] w-[min(94vw,820px)] flex-col rounded-lg border border-[#3b475f] bg-[#141923] p-4 text-xs shadow-2xl" onClick={(e) => e.stopPropagation()}>
                   <div className="mb-3 flex items-center justify-between font-semibold text-white">
-                    <span>Plot - Model ({doc.name})</span>
+                    <span>Plot - Model ({doc.name}) · {activePlotTable.name}</span>
                     <button type="button" onClick={() => setShowPlotModal(false)}>×</button>
                   </div>
-                  <div className="mb-3 flex flex-wrap items-center gap-2">
+                  <div className="mb-2 flex flex-wrap items-center gap-2">
                     <select value={plot.printer} onChange={(e) => setPlot({ ...plot, printer: e.target.value as PlotSettings['printer'] })} className="rounded border border-[#323c52] bg-[#0c1017] px-2 py-1 text-white">
                       <option value="pdf">Microsoft Print to PDF</option>
                       <option value="svg">Vector SVG</option>
@@ -1834,17 +2629,36 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
                     <select value={plot.paperSize} onChange={(e) => setPlot({ ...plot, paperSize: e.target.value as PlotSettings['paperSize'] })} className="rounded border border-[#323c52] bg-[#0c1017] px-2 py-1 text-white">
                       {Object.keys(PAPER_SIZES_MM).map((k) => <option key={k}>{k}</option>)}
                     </select>
-                    <select value={plot.plotStyle} onChange={(e) => setPlot({ ...plot, plotStyle: e.target.value as PlotSettings['plotStyle'] })} className="rounded border border-[#323c52] bg-[#0c1017] px-2 py-1 text-white">
-                      <option value="monochrome.ctb">monochrome.ctb</option>
-                      <option value="acad.ctb">acad.ctb</option>
+                    <select value={plot.plotStyle} onChange={(e) => setPlot({ ...plot, plotStyle: e.target.value })} className="rounded border border-[#323c52] bg-[#0c1017] px-2 py-1 text-white">
+                      {listPlotTables(doc.customPlotTables).map((t) => (
+                        <option key={t.id} value={t.id}>{t.name}</option>
+                      ))}
                     </select>
+                    <button type="button" onClick={() => setShowCtbEditor((v) => !v)} className={`rounded border px-2 py-1 text-[10.5px] ${showCtbEditor ? 'border-[#3b82f6] bg-[#1e3a5f] text-white' : 'border-[#323c52] bg-[#0c1017] text-[#93c5fd]'}`}>
+                      Edit Pens
+                    </button>
+                    <button type="button" onClick={handleBatchPublish} className="rounded bg-[#1e293b] px-2.5 py-1 text-[10.5px] text-[#cbd5e1] hover:bg-[#334155]">Publish All</button>
                     <button type="button" onClick={() => { setShowPlotModal(false); void handleExecutePlot() }} className="ml-auto rounded bg-[#2563eb] px-4 py-1 font-semibold text-white">Plot / Export</button>
                   </div>
+                  {showCtbEditor && (
+                    <div className="mb-2">
+                      <PlotStyleEditor
+                        table={activePlotTable}
+                        onChange={(nextTable) =>
+                          updateDoc((d) => ({
+                            ...d,
+                            dirty: true,
+                            customPlotTables: { ...(d.customPlotTables ?? {}), [nextTable.id]: nextTable },
+                          }))
+                        }
+                      />
+                    </div>
+                  )}
                   <div className="min-h-0 flex-1 overflow-hidden rounded border border-[#323c52] bg-white p-2">
                     <img
                       alt={`Plot preview for ${doc.name}`}
                       className="h-full w-full object-contain"
-                      src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(exportDocToSvg(doc, plot.plotStyle === 'monochrome.ctb'))}`}
+                      src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(exportDocToSvg(doc, plot.plotStyle === 'monochrome.ctb', { plotTable: activePlotTable }))}`}
                     />
                   </div>
                 </div>
@@ -1877,9 +2691,52 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
                 styles={doc.dimStyles}
                 activeId={doc.activeDimStyleId}
                 onSetCurrent={(id) => { updateDoc((d) => ({ ...d, activeDimStyleId: id })); pushLog(`DimStyle → ${doc.dimStyles.find((s) => s.id === id)?.name}`) }}
-                onAddStyle={(ns) => { updateDoc((d) => ({ ...d, dimStyles: [...d.dimStyles, ns], activeDimStyleId: ns.id })); pushLog(`Created DimStyle "${ns.name}".`) }}
-                onUpdateStyle={(id, patch) => updateDoc((d) => ({ ...d, dimStyles: d.dimStyles.map((s) => (s.id === id ? { ...s, ...patch } : s)) }))}
+                onAddStyle={(ns) => { updateDoc((d) => commitDimStyleTransaction(d, [...d.dimStyles, ns], `DimStyle +${ns.name}`, ns.id).doc); pushLog(`Created DimStyle "${ns.name}".`) }}
+                onUpdateStyle={(id, patch) => updateDoc((d) => commitDimStyleTransaction(d, d.dimStyles.map((s) => (s.id === id ? { ...s, ...patch } : s)), 'DimStyle edit').doc)}
                 onClose={() => setShowDimStyleDlg(false)}
+              />
+            )}
+
+            {showHistPop && (
+              <ActivityHistoryPopover
+                past={doc.txPast ?? []}
+                futureCount={doc.txFuture?.length ?? 0}
+                indexStats={spatialIndexRef.current.stats()}
+                onUndo={handleUndo}
+                onRedo={handleRedo}
+                onClose={() => setShowHistPop(false)}
+              />
+            )}
+
+            {showOsnapPop && (
+              <OsnapSettingsPopover
+                settings={settings}
+                onChange={(patch) => setSettings((s) => ({ ...s, ...patch }))}
+                onClose={() => setShowOsnapPop(false)}
+              />
+            )}
+
+            {quadEnabled && quadTarget && tool === 'select' && (() => {
+              const target = entityMapRef.current.get(quadTarget.entityId)
+              if (!target) return null
+              return (
+                <QuadCursor
+                  entity={target}
+                  screenX={quadTarget.x}
+                  screenY={quadTarget.y}
+                  units={doc.units}
+                  onAction={handleQuadAction}
+                  onDismiss={() => setQuadTarget(null)}
+                />
+              )
+            })()}
+
+            {gestureWheel && (
+              <MouseGestures
+                originX={gestureWheel.ox}
+                originY={gestureWheel.oy}
+                cursorX={gestureWheel.cx}
+                cursorY={gestureWheel.cy}
               />
             )}
 
@@ -1904,6 +2761,54 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
                 onSelectDoc={(id) => setActiveDocId(id)}
                 onPickBlock={(name) => { setActiveBlock(name); setTool('block_place'); pushLog(`INSERT ${name} — click canvas to place.`) }}
                 onClose={() => setShowDesignCenter(false)}
+              />
+            )}
+
+            {showConstraintsDlg && (
+              <ConstraintsDrawer
+                constraints={doc.constraints ?? []}
+                selectedIds={Array.from(selectedIds)}
+                lastSolve={activeSolve}
+                units={doc.units}
+                onAddConstraint={handleAddConstraint}
+                onDeleteConstraint={handleDeleteConstraint}
+                onClearConstraints={() => {
+                  updateDoc((d) => ({ ...d, dirty: true, constraints: [] }))
+                  setLastSolveState(null)
+                  pushLog('Cleared all parametric constraints.')
+                }}
+                onSolve={() => handleSolveConstraints()}
+                onClose={() => setShowConstraintsDlg(false)}
+              />
+            )}
+
+            {showMacroDlg && (
+              <MacroConsoleDialog
+                onRun={handleRunMacro}
+                onClose={() => setShowMacroDlg(false)}
+              />
+            )}
+
+            {showXrefDlg && (
+              <XrefManagerDialog
+                xrefs={doc.xrefs}
+                onAttachFile={handleAttachXref}
+                onToggleVisible={(id) => updateDoc((d) => ({ ...d, dirty: true, xrefs: toggleXrefVisibility(d.xrefs, id) }))}
+                onSetOpacity={(id, op) => updateDoc((d) => ({ ...d, dirty: true, xrefs: setXrefOpacity(d.xrefs, id, op) }))}
+                onDetach={(id) => {
+                  updateDoc((d) => ({ ...d, dirty: true, xrefs: detachXref(d.xrefs, id) }))
+                  pushLog('Detached XREF underlay.')
+                }}
+                onClose={() => setShowXrefDlg(false)}
+              />
+            )}
+
+            {showBomDlg && (
+              <BomScheduleDialog
+                docName={doc.name}
+                rows={bomRows}
+                onInsertTable={handleInsertBomTable}
+                onClose={() => setShowBomDlg(false)}
               />
             )}
           </div>
@@ -1964,15 +2869,15 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
             if (!selectedEntity) return
             commitEntities(doc.entities.map((e) => (e.id === selectedEntity.id ? { ...e, ...patch } : e)))
           }}
-          onUpdateLayer={(layerId, patch) => updateDoc((d) => ({ ...d, layers: d.layers.map((l) => (l.id === layerId ? { ...l, ...patch } : l)) }))}
+          onUpdateLayer={(layerId, patch) => updateDoc((d) => commitLayerTransaction(d, d.layers.map((l) => (l.id === layerId ? { ...l, ...patch } : l)), `Layer ${layerId}`).doc)}
           onAddLayer={(name) => {
             const nl: CadLayer = { id: name.toLowerCase().replace(/[^a-z0-9]+/g, '_'), name, color: '#93c5fd', visible: true, frozen: false, locked: false, linetype: 'Continuous', lineweight: 0.25 }
-            updateDoc((d) => ({ ...d, layers: [...d.layers, nl], activeLayerId: nl.id }))
+            updateDoc((d) => commitLayerTransaction(d, [...d.layers, nl], `Layer +${name}`, nl.id).doc)
             pushLog(`Layer "${name}" added.`)
           }}
           onDeleteLayer={(layerId) => {
             if (layerId === '0') return pushLog('Layer "0" cannot be deleted.')
-            updateDoc((d) => ({ ...d, layers: d.layers.filter((l) => l.id !== layerId), activeLayerId: '0' }))
+            updateDoc((d) => commitLayerTransaction(d, d.layers.filter((l) => l.id !== layerId), `Layer -${layerId}`, '0').doc)
             pushLog(`Deleted layer "${layerId}".`)
           }}
           onSetActiveLayer={(layerId) => updateDoc((d) => ({ ...d, activeLayerId: layerId }))}
@@ -1990,13 +2895,37 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
             Saved locally{savedAt ? ` · ${formatSavedTime(savedAt)}` : ''}
           </span>
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1">
           <span className="rounded bg-[#1b2230] px-1.5 py-0.5 font-medium text-[#93c5fd]">{doc.layout.toUpperCase()}</span>
-          {([['grid', '⊞', 'Grid'], ['snap', '⋮', 'Snap'], ['ortho', '∟', 'Ortho F8'], ['polar', '∠', 'Polar'], ['osnap', '⌖', 'Osnap F3'], ['lwDisplay', '≡', 'Lineweight']] as [keyof DraftingSettings, string, string][]).map(([k, ic, label]) => (
-            <button key={k} type="button" title={label} onClick={() => setSettings((s) => ({ ...s, [k]: !s[k] }))} className={`rounded px-1.5 py-0.5 ${settings[k] ? 'bg-[#1e3a5f] text-[#93c5fd]' : 'text-[#64748b] hover:text-white'}`}>
-              {ic}
+          {([['grid', 'grid', 'Grid'], ['snap', 'snap', 'Snap'], ['ortho', 'ortho', 'Ortho F8'], ['polar', 'polar', 'Polar'], ['osnap', 'osnap', 'Osnap F3'], ['lwDisplay', 'lw', 'Lineweight']] as [keyof DraftingSettings, CadIconName, string][]).map(([k, ic, label]) => (
+            <button key={k} type="button" title={label} onClick={() => setSettings((s) => ({ ...s, [k]: !s[k] }))} className={`grid h-5 w-5 place-items-center rounded ${settings[k] ? 'bg-[#1e3a5f] text-white' : 'text-[#64748b] hover:bg-[#1a2232] hover:text-white'}`}>
+              <CadIcon name={ic} size={13} />
             </button>
           ))}
+          <button
+            type="button"
+            title="Toggle Quad Cursor Hover Menu (QUAD)"
+            onClick={() => { setQuadEnabled((v) => !v); setQuadTarget(null) }}
+            className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${quadEnabled ? 'bg-[#1d4ed8] text-white' : 'text-[#64748b] hover:bg-[#1a2232] hover:text-white'}`}
+          >
+            Q
+          </button>
+          <button
+            type="button"
+            title="Toggle Right-Drag Mouse Gestures Wheel (GESTURES)"
+            onClick={() => { setGesturesEnabled((v) => !v); setGestureWheel(null) }}
+            className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${gesturesEnabled ? 'bg-[#0f766e] text-white' : 'text-[#64748b] hover:bg-[#1a2232] hover:text-white'}`}
+          >
+            MG
+          </button>
+          <button
+            type="button"
+            title="OSNAP Mode Settings (OS)"
+            onClick={() => setShowOsnapPop((v) => !v)}
+            className={`rounded px-1 text-[9px] font-semibold ${showOsnapPop ? 'bg-[#2563eb] text-white' : 'text-[#93c5fd] hover:bg-[#1a2232]'}`}
+          >
+            OS▾
+          </button>
           <select
             value={doc.units}
             onChange={(e) => { updateDoc((d) => ({ ...d, units: e.target.value as CadDocument['units'] })); pushLog(`Units → ${e.target.value}`) }}
@@ -2010,7 +2939,7 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
           <select value={annoScale} onChange={(e) => setAnnoScale(e.target.value)} className="rounded border border-[#2a3346] bg-[#131823] px-1 text-[9.5px] text-white">
             {['1:1', '1:25', '1:50', '1:100'].map((sc) => <option key={sc}>{sc}</option>)}
           </select>
-          <div className="relative hidden items-center sm:flex">
+          <div className="relative hidden shrink-0 items-center sm:flex">
             <select
               value={workspaceMode}
               onChange={(e) => {
@@ -2018,12 +2947,12 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
                 setWorkspaceMode(mode)
                 handleSetVisualStyle(mode === '3D Modeling' ? 'Shaded with Edges' : '2D Wireframe')
               }}
-              className="h-5 appearance-none whitespace-nowrap rounded border border-[#2a3346] bg-[#131823] pl-2 pr-5 text-[9.5px] leading-none text-[#e2e8f0]"
+              className="h-5 appearance-none whitespace-nowrap rounded border border-[#2a3346] bg-[#131823] pl-2 pr-5 text-[9.5px] leading-5 text-[#e2e8f0]"
             >
               <option value="Drafting & Annotation">Drafting &amp; Annotation</option>
               <option value="3D Modeling">3D Modeling</option>
             </select>
-            <span className="pointer-events-none absolute right-1.5 text-[8px] text-[#94a3b8]">▾</span>
+            <span className="pointer-events-none absolute top-1/2 right-1.5 -translate-y-1/2 text-[8px] leading-none text-[#94a3b8]">▾</span>
           </div>
         </div>
       </footer>

@@ -6,12 +6,12 @@
 
 Blank-canvas 2D/3D drafting with AutoCAD-style workflow, Dynamic Input HUD, live 2D + 3D split viewports, Hatch & Gradient, Dimension Style Manager, DXF R2000 import/export, and AI-assisted parametric design — by **Nissh Maurya (`Niss54`)**.
 
-[![Version](https://img.shields.io/badge/version-6.0.0-2563eb)](https://github.com/Niss54/Cad-Lab/releases)
+[![Version](https://img.shields.io/badge/version-7.0.0-2563eb)](https://github.com/Niss54/Cad-Lab/releases/latest)
 [![Live Web App](https://img.shields.io/badge/web-cad--lab--gamma.vercel.app-0ea5e9)](https://cad-lab-gamma.vercel.app)
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64%20%7C%20Web-1f2937)](#install)
 [![License](https://img.shields.io/badge/license-MIT-4ade80)](LICENSE)
 
-[Live Web App](https://cad-lab-gamma.vercel.app) · [Download Windows `.exe` (89.9 MB)](https://github.com/Niss54/Cad-Lab/releases/download/v6.0.0/Cad-Lab.2026.Setup.6.0.0.exe) · [Install](#install) · [Screenshots](#screenshots) · [Features](#features) · [Commands & Shortcuts](#commands--shortcuts) · [Honest Limits](#honest-limits)
+[Live Web App](https://cad-lab-gamma.vercel.app) · [Download Windows `.exe` (v7.0.0)](https://github.com/Niss54/Cad-Lab/releases/latest) · [Install](#install) · [Screenshots](#screenshots) · [Features](#features) · [Commands & Shortcuts](#commands--shortcuts) · [Honest Limits](#honest-limits)
 
 </div>
 
@@ -112,6 +112,12 @@ uvicorn api.app:app --host 127.0.0.1 --port 8080
 - **Right Dock:** `Properties` (Color, Layer, Linetype, Lineweight, Thickness, Visual Style, live View bounds), searchable **10-Layer Manager** (`0`, `Defpoints`, `Walls`, `Doors`, `Windows`, `Furniture`, `Dimensions`, `Hatch`, `Text`, `Centerline`), and **`QuickCalc`** (`MC/MR/M+/M-/MS`, `√`, `ft ↔ m / mm / in`, `→ Cmd` inject).
 - **Live Multi-Viewport Split:** Single (`1`), Vertical Split (`2V`), Horizontal Split (`2H`) — synchronized 2D Top + 3D Iso WebGL views with `Realistic`, `Conceptual`, `Shaded`, `Shaded with Edges`, and `Wireframe` styles.
 - **File I/O & Plot:** Native Electron Open/Save/Save As (`.cadlab.json` + **DXF R2000 `AC1015`**), PDF plotting, Vector SVG export, and live A4/A3/A2/A1 `Plot - Model` preview.
+- **Precision Core (P0–P3 — v7.0.0):**
+  - **2D R-Tree Spatial Index & Delta Undo/Redo (`500` depth):** Instant hit-test/snap/marquee queries (`DIAG` stats) and compact `Hist` transaction log covering geometry, layers, dimStyles, grip drags, and macros.
+  - **10-Mode OSNAP & PowerTrim:** `Endpoint`, N-division `Midpoint`, `Center`, `Quadrant`, `Intersection`, `Perpendicular`, `Tangent`, `Nearest`, `Extension`, `Grid` (`OS▾`); drag-sweep **PowerTrim** (`Shift` = Extend), 2-entity **Fillet/Chamfer**, safeguarded **Offset**, and **Rect/Polar Array**.
+  - **Full DXF R2000 Round-Trip & Pick-Point Hatch Engine:** `bulge` (group `42`), real `BLOCK`/`INSERT`/`ATTRIB`, `HATCH`, `ELLIPSE`, `SPLINE`, `ARC`, `DIMENSION`; `.pat` compiler (`IMPORTPAT`) + closed-loop island hatching with exact **Area, Centroid, `Ixx`/`Iyy`**.
+  - **AI Drafting UX & Printing:** **`BLOCKIFY`**, **`CopyGuided`** (auto-align & break walls), **`Quad Cursor` (`Q`)**, right-drag **`Mouse Gestures` (`MG`)**, editable **`CTB/STB` pen plot styles**, **`Layout1`/`Layout2` Paper Space `MVIEW`**, **Annotative Scale**, and multi-sheet **`Publish All`**.
+  - **Parametric Studio, Dynamic Blocks, Macros & XREF:** Live 2D **Constraint Solver + Minimal Unsatisfiable Core (MUC)** conflict isolation; Design Table presets, Visibility States (`Open`/`Closed`/`Double Swing`), inline `ATTRIB` tags & **BOM CSV/Table**; **sandboxed JS Macro & zero-`eval` AutoLISP-lite console**; and live faded **XREF** underlays.
 - **Clipboard & Audit:** `Ctrl+C` / `Ctrl+V` entity cloning, `Match Properties` (`MA`), `Group`, `Check` (zero-length/duplicate/lock audit), `List`, `ID Point`, `Area`, `Dist`, and `AI 3BHK 36x24` prompt generator.
 
 ### Native Performance & Cad-Lab Platform Modules
@@ -134,6 +140,10 @@ Bundled inside the desktop app (when built locally) and exposed in the Web Works
 | `RC` / `LE` / `TB` / `T` | RevCloud / Leader / Table / Text | `I` / `PLOT` / `DXF` / `3D` | Insert Block / Plot / DXF Export / Toggle 3D |
 | `CHECK` / `LIST` / `ID` / `DIST` / `AREA` | Drawing audit & measurement | `AI 3BHK 36x24` | Generate parametric floor plan |
 | `12` + `Enter` | Direct-distance length along cursor | `10,5` / `@5,0` / `@5<45` | Absolute / relative / polar coordinates |
+| `BLOCKIFY` / `CG` | Auto-block / CopyGuided | `QUAD` / `MG` (`GESTURES`) | Quad Cursor / Radial wheel |
+| `CONS` / `CSOLVE` / `MUC` | Parametric Solver & MUC | `MACRO` / `LISP` | Sandboxed JS / LISP-lite |
+| `XREF` / `BOM` / `ATTRIB` | Underlays / BOM Schedule | `MVIEW` / `CTB` / `PUBLISH` | Layouts / Plot styles / Sheet Set |
+| `OS` / `HIST` / `DIAG` | OSNAP / Delta History / R-Tree | `IMPORTPAT` (`PAT`) | Custom `.pat` hatch loader |
 | `F3` / `F8` | Toggle OSNAP / Ortho | `Ctrl+Z` / `Ctrl+Y` / `Ctrl+S` | Undo / Redo / Save |
 | `Ctrl+C` / `Ctrl+V` / `Del` | Copy / Paste / Erase | `Space` / `Esc` / Right-click | Finish or repeat / Cancel / End chain |
 
@@ -143,16 +153,33 @@ Bundled inside the desktop app (when built locally) and exposed in the Web Works
 
 ```text
 Cad-Lab/
-├── ui/src/autocad/         # AutoCAD-style workstation (v6.0.0)
+├── ui/src/autocad/         # AutoCAD-style workstation (v7.0.0, P0–P3)
 │   ├── AutoCadWorkbench.tsx
 │   ├── LeftToolPalettes.tsx
 │   ├── RightDockPanels.tsx
 │   ├── CadDialogs.tsx      # Hatch & Gradient, DimStyle, Insert, Design Center
+│   ├── P0Overlays.tsx      # OSNAP popover, Delta History, Modify toolbar
+│   ├── P3Panels.tsx        # Constraints/MUC, Macro/LISP, XREF, BOM Schedule
+│   ├── PaperSpaceView.tsx  # MVIEW layouts, title block, annotative scale
+│   ├── PlotStyleEditor.tsx # CTB/STB pen table editor
+│   ├── QuadCursor.tsx      # Context hover menu
+│   ├── MouseGestures.tsx   # 8-sector right-drag radial wheel
+│   ├── spatialIndex.ts     # 2D R-Tree multi-box index
+│   ├── transactions.ts     # Delta Undo/Redo (500 depth)
+│   ├── snapEngine.ts       # 10-mode OSNAP + AutoTrack guides
+│   ├── modifyTools.ts      # PowerTrim, 2-entity Fillet/Chamfer, Offset, Array
+│   ├── patParser.ts        # .pat hatch compiler & island clipper
+│   ├── hatchEngine.ts      # Pick-point closed loop + Green moments/MOI
+│   ├── blockify.ts         # Signature-based auto-block detection
+│   ├── copyGuided.ts       # Wall-aligned copy with auto-break
+│   ├── ctb.ts / paperSpace.ts / dynamicBlocks.ts / xrefEngine.ts
+│   ├── constraintSolver.ts # Damped LM 2D solver + MUC conflict core
+│   ├── cadScript.ts        # Sandboxed JS Macro & AutoLISP-lite runner
 │   ├── CadViewport3D.tsx   # Live Three.js WebGL 3D extrusion
 │   ├── QuickCalc.tsx       # Safe recursive calculator + unit converter
-│   ├── blocks.ts           # 19 architectural/furniture/symbol vector blocks
-│   ├── geometry.ts         # Exact math, snapping, trimming, templates
-│   ├── dxfIO.ts            # DXF R2000 (AC1015) & SVG blueprint exporter
+│   ├── blocks.ts           # Architectural/furniture/symbol vector blocks
+│   ├── geometry.ts         # Exact math, templates, hit-testing
+│   ├── dxfIO.ts            # Full DXF R2000 (AC1015) bulge/BLOCK/HATCH/SVG IO
 │   └── commands.ts         # Command aliases & coordinate parser
 ├── ui/src/stitch/          # AI CAD Studio, 3D Hero, Google OAuth, Legal pages
 ├── desktop/                # Electron 35 + electron-builder Windows installer
@@ -169,7 +196,7 @@ Cad-Lab/
 
 - **No native `.dwg`:** `.dwg` is proprietary to Autodesk. Cad-Lab reads/writes **AutoCAD DXF R2000 (`AC1015`)** and **`.cadlab.json`**.
 - **Unsigned Windows installer:** Built without a paid code-signing certificate; Windows SmartScreen may show *"More info → Run anyway"* on first launch.
-- **No ACIS/Parasolid booleans or PlaneGCS solver yet:** 3D view extrudes 2D geometry for visualization; full commercial solid booleans and parametric sketch constraint solving are outside the current desktop JS core.
+- **No desktop ACIS/Parasolid booleans yet:** The 2D Parametric Constraint Solver + MUC core is live in the desktop canvas, while 3D view extrudes 2D geometry for visualization; full commercial solid booleans are handled in the Python/OpenCascade pipeline rather than the desktop JS core.
 - **Web vs Desktop:** Google OAuth & cloud replay run on the hosted web app; the desktop `.exe` launches straight into the offline CAD workstation with zero login required.
 
 ---

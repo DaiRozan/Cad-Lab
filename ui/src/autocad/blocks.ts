@@ -301,9 +301,36 @@ export const BLOCK_LIBRARY: BlockDef[] = [
 
 export const PRIMARY_BLOCK_NAMES = ['Door', 'Window', 'Chair', 'Table', 'Bed', 'Sofa', 'Tree', 'Car', 'Light']
 
-export function getBlockDef(name?: string): BlockDef | undefined {
+import type { CustomBlockRecord } from './types'
+
+export function normalizeCustomBlock(rec: CustomBlockRecord): BlockDef {
+  const shapes: BlockShape[] = []
+  for (const s of rec.shapes) {
+    if (s.kind === 'rect') {
+      shapes.push({ kind: 'rect', x: s.x ?? 0, y: s.y ?? 0, w: s.w ?? 0, h: s.h ?? 0, fill: s.fill, stroke: s.stroke })
+    } else if (s.kind === 'circle') {
+      shapes.push({ kind: 'circle', cx: s.cx ?? 0, cy: s.cy ?? 0, r: s.r ?? 0.5, fill: s.fill, stroke: s.stroke })
+    } else if (s.kind === 'line') {
+      shapes.push({ kind: 'line', x1: s.x1 ?? 0, y1: s.y1 ?? 0, x2: s.x2 ?? 0, y2: s.y2 ?? 0, stroke: s.stroke, dashed: s.dashed })
+    } else if (s.kind === 'arc') {
+      shapes.push({ kind: 'arc', cx: s.cx ?? 0, cy: s.cy ?? 0, r: s.r ?? 0.5, startDeg: s.startDeg ?? 0, endDeg: s.endDeg ?? 90, stroke: s.stroke })
+    }
+  }
+  return { name: rec.name, category: rec.category, defaultLayer: rec.defaultLayer, defaultColor: rec.defaultColor, w: rec.w, h: rec.h, shapes }
+}
+
+export function getBlockDef(name?: string, customBlocks?: Record<string, CustomBlockRecord>): BlockDef | undefined {
   if (!name) return undefined
-  return BLOCK_LIBRARY.find((b) => b.name.toLowerCase() === name.toLowerCase())
+  if (customBlocks?.[name]) return normalizeCustomBlock(customBlocks[name])
+  const lower = name.toLowerCase()
+  const builtIn = BLOCK_LIBRARY.find((b) => b.name.toLowerCase() === lower)
+  if (builtIn) return builtIn
+  if (customBlocks) {
+    for (const [k, v] of Object.entries(customBlocks)) {
+      if (k.toLowerCase() === lower) return normalizeCustomBlock(v)
+    }
+  }
+  return undefined
 }
 
 export function blockArcPath(cx: number, cy: number, r: number, startDeg: number, endDeg: number): string {

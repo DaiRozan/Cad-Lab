@@ -68,6 +68,8 @@ export const COMMAND_ALIASES: Record<string, { action: 'tool' | 'cmd'; tool?: Ca
   offset: { action: 'tool', tool: 'offset', label: 'OFFSET' },
   tr: { action: 'tool', tool: 'trim', label: 'TRIM' },
   trim: { action: 'tool', tool: 'trim', label: 'TRIM' },
+  ptrim: { action: 'tool', tool: 'trim', label: 'POWERTRIM' },
+  powertrim: { action: 'tool', tool: 'trim', label: 'POWERTRIM' },
   ex: { action: 'tool', tool: 'extend', label: 'EXTEND' },
   extend: { action: 'tool', tool: 'extend', label: 'EXTEND' },
   f: { action: 'tool', tool: 'fillet', label: 'FILLET' },
@@ -110,6 +112,34 @@ export const COMMAND_ALIASES: Record<string, { action: 'tool' | 'cmd'; tool?: Ca
   b: { action: 'cmd', cmd: 'blocks', label: 'BLOCK' },
   insert: { action: 'cmd', cmd: 'blocks', label: 'INSERT' },
   '3d': { action: 'cmd', cmd: 'toggle_3d', label: '3DVIEWS' },
+  os: { action: 'cmd', cmd: 'osnap_settings', label: 'OSNAP' },
+  osnap: { action: 'cmd', cmd: 'osnap_settings', label: 'OSNAP' },
+  hist: { action: 'cmd', cmd: 'history', label: 'HISTORY' },
+  history: { action: 'cmd', cmd: 'history', label: 'HISTORY' },
+  diag: { action: 'cmd', cmd: 'diag', label: 'DIAG' },
+  perfindex: { action: 'cmd', cmd: 'diag', label: 'DIAG' },
+  blockify: { action: 'cmd', cmd: 'blockify', label: 'BLOCKIFY' },
+  bfy: { action: 'cmd', cmd: 'blockify', label: 'BLOCKIFY' },
+  cg: { action: 'tool', tool: 'copyguided', label: 'COPYGUIDED' },
+  copyguided: { action: 'tool', tool: 'copyguided', label: 'COPYGUIDED' },
+  gestures: { action: 'cmd', cmd: 'toggle_gestures', label: 'GESTURES' },
+  ctb: { action: 'cmd', cmd: 'plot', label: 'PLOTSTYLE' },
+  mview: { action: 'cmd', cmd: 'layout_view', label: 'MVIEW' },
+  publish: { action: 'cmd', cmd: 'publish_all', label: 'PUBLISH' },
+  quad: { action: 'cmd', cmd: 'toggle_quad', label: 'QUAD' },
+  pat: { action: 'cmd', cmd: 'import_pat', label: 'IMPORTPAT' },
+  csolve: { action: 'cmd', cmd: 'solve_constraints', label: 'CSOLVE' },
+  solve: { action: 'cmd', cmd: 'solve_constraints', label: 'CSOLVE' },
+  muc: { action: 'cmd', cmd: 'solve_constraints', label: 'MUC' },
+  cons: { action: 'cmd', cmd: 'constraints_panel', label: 'CONSTRAINTS' },
+  constraint: { action: 'cmd', cmd: 'constraints_panel', label: 'CONSTRAINTS' },
+  macro: { action: 'cmd', cmd: 'macro_console', label: 'MACRO' },
+  script: { action: 'cmd', cmd: 'macro_console', label: 'SCRIPT' },
+  lisp: { action: 'cmd', cmd: 'macro_console', label: 'LISP' },
+  xref: { action: 'cmd', cmd: 'xref_manager', label: 'XREF' },
+  bom: { action: 'cmd', cmd: 'bom_dialog', label: 'BOM' },
+  schedule: { action: 'cmd', cmd: 'bom_dialog', label: 'SCHEDULE' },
+  attrib: { action: 'cmd', cmd: 'attrib_dialog', label: 'ATTRIB' },
   help: { action: 'cmd', cmd: 'help', label: 'HELP' },
 }
 
@@ -134,4 +164,4 @@ export function parseCoordInput(raw: string, lastPoint: Vec2 | null): Vec2 | nul
 }
 
 export const COMMAND_HELP =
-  'Commands: L (Line), PL (Polyline), C (Circle), A (Arc), REC (Rect), EL (Ellipse), POL (Polygon), SPL (Spline), RC (RevCloud), H (Hatch), T (Text), DLI/DAL/DAN (Dim Linear/Aligned/Angular), LE (Leader), TB (Table), M (Move), CO (Copy), RO (Rotate), MI (Mirror), SC (Scale), O (Offset), F (Fillet), CHA (Chamfer), TR (Trim), EX (Extend), AR (Array), E (Erase), U (Undo), REDO, ZE (Zoom Extents), CHECK, LIST, ID, DIST, AREA, SAVE, PLOT, DXF, 3D, AI 3BHK 36x24. Coords: 10,5 | @5,0 | @5<45.'
+  'Commands: L (Line), PL (Polyline), C (Circle), A (Arc), REC (Rect), EL (Ellipse), POL (Polygon), SPL (Spline), RC (RevCloud), H (Pick-point Hatch), T (Text), DLI/DAL/DAN (Dim), LE (Leader), TB (Table), M (Move), CO (Copy), CG (CopyGuided), RO (Rotate), MI (Mirror), SC (Scale), O (Offset), F (Fillet), CHA (Chamfer), TR/PTRIM (PowerTrim, Shift=Extend), EX (Extend), AR (Array), BLOCKIFY/BFY, QUAD, GESTURES, CTB/PLOT, MVIEW, PUBLISH, CONS/CSOLVE/MUC (Parametric Solver), MACRO/LISP (Script Console), XREF, BOM/SCHEDULE, ATTRIB, E (Erase), U (Undo), REDO, ZE, CHECK, LIST, ID, DIST, AREA, OS, HIST, DIAG, SAVE, DXF, 3D, AI 3BHK 36x24.'

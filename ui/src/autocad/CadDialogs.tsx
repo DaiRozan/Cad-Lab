@@ -148,22 +148,23 @@ export function HatchGradientDialog({
   const [color2, setColor2] = useState('#1e3a8a')
 
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4" onClick={onClose}>
-      <div role="dialog" aria-modal="true" aria-label="Hatch and Gradient" className="w-[min(94vw,520px)] rounded-lg border border-[#3b475f] bg-[#141923] p-4 text-xs shadow-2xl" onClick={(e) => e.stopPropagation()}>
-        <div className="mb-3 flex items-center justify-between font-semibold text-white">
+    <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-3 sm:p-4" onClick={onClose}>
+      <div role="dialog" aria-modal="true" aria-label="Hatch and Gradient" className="flex max-h-[90vh] w-[min(95vw,540px)] flex-col overflow-hidden rounded-lg border border-[#3b475f] bg-[#141923] text-xs shadow-2xl" onClick={(e) => e.stopPropagation()}>
+        <div className="flex shrink-0 items-center justify-between border-b border-[#242c3c] px-4 py-2.5 font-semibold text-white">
           <span>Hatch and Gradient</span>
-          <button type="button" onClick={onClose}>×</button>
+          <button type="button" onClick={onClose} className="rounded px-1.5 py-0.5 text-[#94a3b8] hover:bg-[#1e2636] hover:text-white">×</button>
         </div>
 
+        <div className="min-h-0 flex-1 overflow-y-auto p-4">
         <div className="mb-3 flex gap-1 border-b border-[#273041]">
           {(['hatch', 'gradient'] as const).map((t) => (
-            <button key={t} type="button" onClick={() => setTab(t)} className={`px-3 py-1 capitalize ${tab === t ? 'border-b-2 border-[#3b82f6] bg-[#1b2333] font-medium text-white' : 'text-[#8892a6]'}`}>
+            <button key={t} type="button" onClick={() => setTab(t)} className={`px-3 py-1.5 capitalize ${tab === t ? 'border-b-2 border-[#3b82f6] bg-[#1b2333] font-medium text-white' : 'text-[#8892a6] hover:text-white'}`}>
               {t}
             </button>
           ))}
         </div>
 
-        <div className="grid grid-cols-[1fr_140px] gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_148px]">
           {tab === 'hatch' ? (
             <div className="grid grid-cols-3 gap-1.5">
               {HATCH_PATTERNS.map((p) => (
@@ -212,8 +213,9 @@ export function HatchGradientDialog({
             </label>
           </div>
         </div>
+        </div>
 
-        <div className="mt-4 flex items-center justify-between">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[#242c3c] bg-[#11151f] px-4 py-2.5">
           <span className="text-[10px] text-[#94a3b8]">
             {selectedCount > 0 ? `Applies to ${selectedCount} selected object(s)` : 'Select a rectangle after clicking OK'}
           </span>
@@ -256,14 +258,14 @@ export function DimensionStyleDialog({
   const st = styles.find((s) => s.id === selectedId) ?? styles[0]
 
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4" onClick={onClose}>
-      <div role="dialog" aria-modal="true" aria-label="Dimension Style Manager" className="w-[min(94vw,560px)] rounded-lg border border-[#3b475f] bg-[#141923] p-4 text-xs shadow-2xl" onClick={(e) => e.stopPropagation()}>
-        <div className="mb-3 flex items-center justify-between font-semibold text-white">
+    <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-3 sm:p-4" onClick={onClose}>
+      <div role="dialog" aria-modal="true" aria-label="Dimension Style Manager" className="flex max-h-[90vh] w-[min(95vw,580px)] flex-col overflow-hidden rounded-lg border border-[#3b475f] bg-[#141923] text-xs shadow-2xl" onClick={(e) => e.stopPropagation()}>
+        <div className="flex shrink-0 items-center justify-between border-b border-[#242c3c] px-4 py-2.5 font-semibold text-white">
           <span>Dimension Style Manager</span>
-          <button type="button" onClick={onClose}>×</button>
+          <button type="button" onClick={onClose} className="rounded px-1.5 py-0.5 text-[#94a3b8] hover:bg-[#1e2636] hover:text-white">×</button>
         </div>
 
-        <div className="grid grid-cols-[150px_1fr_104px] gap-3">
+        <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-y-auto p-4 sm:grid-cols-[150px_1fr_104px]">
           <div className="rounded border border-[#273041] bg-[#0b0f17] p-1">
             {styles.map((s) => (
               <button
@@ -365,14 +367,15 @@ export function InsertBlockDialog({
   const def = getBlockDef(blockName)
 
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4" onClick={onClose}>
-      <div role="dialog" aria-modal="true" aria-label="Insert Block" className="w-[min(92vw,440px)] rounded-lg border border-[#3b475f] bg-[#141923] p-4 text-xs shadow-2xl" onClick={(e) => e.stopPropagation()}>
-        <div className="mb-3 flex items-center justify-between font-semibold text-white">
+    <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-3 sm:p-4" onClick={onClose}>
+      <div role="dialog" aria-modal="true" aria-label="Insert Block" className="flex max-h-[90vh] w-[min(94vw,460px)] flex-col overflow-hidden rounded-lg border border-[#3b475f] bg-[#141923] text-xs shadow-2xl" onClick={(e) => e.stopPropagation()}>
+        <div className="flex shrink-0 items-center justify-between border-b border-[#242c3c] px-4 py-2.5 font-semibold text-white">
           <span>Insert Block</span>
-          <button type="button" onClick={onClose}>×</button>
+          <button type="button" onClick={onClose} className="rounded px-1.5 py-0.5 text-[#94a3b8] hover:bg-[#1e2636] hover:text-white">×</button>
         </div>
 
-        <div className="mb-3 grid grid-cols-[96px_1fr] gap-3">
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-[96px_1fr]">
           <div className="grid h-24 place-items-center rounded border border-[#273041] bg-[#090d14] text-[#93c5fd]">
             {def && (
               <svg viewBox={`${-Math.max(def.w, def.h) * 0.75} ${-Math.max(def.w, def.h) * 0.75} ${Math.max(def.w, def.h) * 1.5} ${Math.max(def.w, def.h) * 1.5}`} className="h-20 w-20" stroke="currentColor" strokeWidth={Math.max(0.06, Math.max(def.w, def.h) * 0.04)} fill="none">
@@ -399,7 +402,7 @@ export function InsertBlockDialog({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-3 text-[10.5px]">
+        <div className="grid grid-cols-1 gap-3 text-[10.5px] sm:grid-cols-2">
           <div className="space-y-1.5 rounded border border-[#273041] bg-[#0d1118] p-2">
             <div className="font-semibold text-[#cbd5e1]">Insertion Point</div>
             <label className="flex items-center justify-between text-[#9aa6ba]">X <input type="number" disabled={onScreen} value={x} onChange={(e) => setX(Number(e.target.value))} className="w-20 rounded border border-[#32405a] bg-[#141923] px-1.5 py-0.5 text-white disabled:opacity-40" /></label>
@@ -411,8 +414,9 @@ export function InsertBlockDialog({
             <label className="flex items-center justify-between text-[#9aa6ba]">Angle° <input type="number" step="15" value={rotationDeg} onChange={(e) => setRotationDeg(Number(e.target.value) || 0)} className="w-20 rounded border border-[#32405a] bg-[#141923] px-1.5 py-0.5 text-white" /></label>
           </div>
         </div>
+        </div>
 
-        <div className="mt-4 flex justify-end gap-2">
+        <div className="flex shrink-0 justify-end gap-2 border-t border-[#242c3c] bg-[#11151f] px-4 py-2.5">
           <button type="button" onClick={onClose} className="rounded border border-[#334155] px-3 py-1 text-[#cbd5e1]">Cancel</button>
           <button
             type="button"
@@ -446,13 +450,14 @@ export function DesignCenterDialog({
 }) {
   const [tab, setTab] = useState<'Templates' | 'Blocks' | 'Open Drawings'>('Templates')
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4" onClick={onClose}>
-      <div role="dialog" aria-modal="true" aria-label="Design Center" className="w-[min(94vw,600px)] rounded-lg border border-[#3b475f] bg-[#141923] p-4 text-xs shadow-2xl" onClick={(e) => e.stopPropagation()}>
-        <div className="mb-3 flex items-center justify-between font-semibold text-white">
+    <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-3 sm:p-4" onClick={onClose}>
+      <div role="dialog" aria-modal="true" aria-label="Design Center" className="flex max-h-[90vh] w-[min(95vw,620px)] flex-col overflow-hidden rounded-lg border border-[#3b475f] bg-[#141923] text-xs shadow-2xl" onClick={(e) => e.stopPropagation()}>
+        <div className="flex shrink-0 items-center justify-between border-b border-[#242c3c] px-4 py-2.5 font-semibold text-white">
           <span>Design Center</span>
-          <button type="button" onClick={onClose}>×</button>
+          <button type="button" onClick={onClose} className="rounded px-1.5 py-0.5 text-[#94a3b8] hover:bg-[#1e2636] hover:text-white">×</button>
         </div>
 
+        <div className="min-h-0 flex-1 overflow-y-auto p-4">
         <div className="mb-3 flex gap-1 border-b border-[#273041]">
           {(['Templates', 'Blocks', 'Open Drawings'] as const).map((t) => (
             <button key={t} type="button" onClick={() => setTab(t)} className={`px-3 py-1 ${tab === t ? 'border-b-2 border-[#3b82f6] bg-[#1b2333] font-medium text-white' : 'text-[#8892a6]'}`}>
@@ -521,6 +526,7 @@ export function DesignCenterDialog({
             ))}
           </div>
         )}
+        </div>
       </div>
     </div>
   )

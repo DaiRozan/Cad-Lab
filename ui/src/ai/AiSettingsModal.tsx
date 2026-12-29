@@ -80,12 +80,12 @@ export default function AiSettingsModal({ onClose, onSaved }: Props) {
   const modelChoices = fetchedModels.length ? fetchedModels : preset.models
 
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-black/75 p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-50 grid place-items-center bg-black/75 p-3 sm:p-4" onClick={onClose}>
       <div
         role="dialog"
         aria-modal="true"
         aria-label="AI Provider Connection"
-        className="w-[min(95vw,560px)] rounded-xl border border-[#32405a] bg-[#121722] p-4 text-xs text-[#e2e8f0] shadow-2xl"
+        className="max-h-[90vh] w-[min(95vw,560px)] overflow-y-auto rounded-xl border border-[#32405a] bg-[#121722] p-4 text-xs text-[#e2e8f0] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-3 flex items-center justify-between">

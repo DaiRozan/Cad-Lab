@@ -117,7 +117,7 @@ function ExtrudedDoc({ doc, selectedIds, onSelect }: Props) {
           }
 
           if (e.type === 'block') {
-            const def = getBlockDef(e.blockName)
+            const def = getBlockDef(e.blockName, doc.customBlocks)
             const sc = e.scale ?? 1
             const w = Math.max(0.15, (def?.w ?? 0.8) * sc)
             const d = Math.max(0.15, (def?.h ?? 0.8) * sc)
@@ -153,16 +153,88 @@ function ExtrudedDoc({ doc, selectedIds, onSelect }: Props) {
             const x2 = e.x2 ?? x1
             const y2 = e.y2 ?? y1
             const len = Math.hypot(x2 - x1, y2 - y1)
-            const ang = Math.atan2(-(y2 - y1), x2 - x1)
+            const ang = Math.atan2(y2 - y1, x2 - x1)
             return (
               <mesh
                 key={e.id}
                 position={[(x1 + x2) / 2, h / 2, -((y1 + y2) / 2)]}
-                rotation={[0, -ang, 0]}
+                rotation={[0, ang, 0]}
+                onClick={(ev) => {
+                  ev.stopPropagation()
+                  onSelect(e.id)
+                }}
               >
                 <boxGeometry args={[Math.max(0.05, len), Math.max(0.05, h), 0.12]} />
                 <meshStandardMaterial color={rawColor} wireframe={wireframe} />
               </mesh>
+            )
+          }
+
+          if (e.type === 'arc') {
+            const cxA = e.x ?? 0
+            const cyA = e.y ?? 0
+            const r = Math.max(0.05, e.r ?? 1)
+            const sa = e.startAngle ?? 0
+            const ea = e.endAngle ?? Math.PI / 2
+            const tau = Math.PI * 2
+            const span = (((ea - sa) % tau) + tau) % tau || tau
+            const segs = Math.max(8, Math.min(36, Math.ceil((span / Math.PI) * 16)))
+            return (
+              <group key={e.id}>
+                {Array.from({ length: segs }, (_, idx) => {
+                  const a0 = sa + (span * idx) / segs
+                  const a1 = sa + (span * (idx + 1)) / segs
+                  const x1 = cxA + r * Math.cos(a0)
+                  const y1 = cyA + r * Math.sin(a0)
+                  const x2 = cxA + r * Math.cos(a1)
+                  const y2 = cyA + r * Math.sin(a1)
+                  const len = Math.hypot(x2 - x1, y2 - y1)
+                  const ang = Math.atan2(y2 - y1, x2 - x1)
+                  return (
+                    <mesh
+                      key={idx}
+                      position={[(x1 + x2) / 2, h / 2, -((y1 + y2) / 2)]}
+                      rotation={[0, ang, 0]}
+                      onClick={(ev) => {
+                        ev.stopPropagation()
+                        onSelect(e.id)
+                      }}
+                    >
+                      <boxGeometry args={[Math.max(0.04, len + 0.04), Math.max(0.05, h), 0.12]} />
+                      <meshStandardMaterial color={rawColor} wireframe={wireframe} />
+                    </mesh>
+                  )
+                })}
+              </group>
+            )
+          }
+
+          if ((e.type === 'polyline' || e.type === 'polygon' || e.type === 'spline') && e.points && e.points.length >= 2) {
+            const pts = e.points
+            const count = e.closed || e.type === 'polygon' ? pts.length : pts.length - 1
+            return (
+              <group key={e.id}>
+                {Array.from({ length: count }, (_, idx) => {
+                  const p1 = pts[idx]
+                  const p2 = pts[(idx + 1) % pts.length]
+                  const len = Math.hypot(p2.x - p1.x, p2.y - p1.y)
+                  const ang = Math.atan2(p2.y - p1.y, p2.x - p1.x)
+                  return (
+                    <mesh
+                      key={idx}
+                      position={[(p1.x + p2.x) / 2, h / 2, -((p1.y + p2.y) / 2)]}
+                      rotation={[0, ang, 0]}
+                      onClick={(ev) => {
+                        ev.stopPropagation()
+                        onSelect(e.id)
+                      }}
+                    >
+                      <boxGeometry args={[Math.max(0.04, len + 0.03), Math.max(0.05, h), 0.12]} />
+                      <meshStandardMaterial color={rawColor} wireframe={wireframe} />
+                    </mesh>
+                  )
+                })}
+              </group>
             )
           }
 

@@ -24,7 +24,7 @@ export interface UpdateProgress {
   verified?: boolean
 }
 
-const APP_VERSION = '6.3.0'
+const APP_VERSION = '7.0.0'
 const REPO_LATEST_API = 'https://api.github.com/repos/Niss54/Cad-Lab/releases/latest'
 
 function compareSemver(a: string, b: string): number {
@@ -159,7 +159,7 @@ export default function UpdateButton({ desktop }: { desktop: boolean }) {
       </button>
 
       {open && (
-        <div className="absolute right-0 top-7 z-50 w-72 rounded-lg border border-[#32405a] bg-[#121722] p-3 text-[11px] text-[#e2e8f0] shadow-2xl">
+        <div className="absolute right-0 top-7 z-50 w-72 max-w-[calc(100vw-16px)] rounded-lg border border-[#32405a] bg-[#121722] p-3 text-[11px] text-[#e2e8f0] shadow-2xl">
           <div className="mb-2 flex items-center justify-between">
             <div>
               <div className="font-semibold text-white">Cad-Lab 2026 Updates</div>

@@ -34,6 +34,8 @@ export function loadAutosaveSync(): AutosavePayload | null {
         ...d,
         historyPast: [],
         historyFuture: [],
+        txPast: [],
+        txFuture: [],
       })),
     }
   } catch {
@@ -57,6 +59,8 @@ export async function loadAutosaveDesktop(): Promise<AutosavePayload | null> {
         ...d,
         historyPast: [],
         historyFuture: [],
+        txPast: [],
+        txFuture: [],
       })),
     }
   } catch {
@@ -67,7 +71,7 @@ export async function loadAutosaveDesktop(): Promise<AutosavePayload | null> {
 export function saveAutosave(docs: CadDocument[], activeDocId: string): string {
   const savedAt = new Date().toISOString()
   // Strip undo/redo stacks to keep autosave lean and instant
-  const slimDocs = docs.map((d) => ({ ...d, historyPast: [], historyFuture: [] }))
+  const slimDocs = docs.map((d) => ({ ...d, historyPast: [], historyFuture: [], txPast: [], txFuture: [] }))
   const json = JSON.stringify({ version: 1, savedAt, activeDocId, docs: slimDocs })
   try {
     window.localStorage.setItem(STORAGE_KEY, json)

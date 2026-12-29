@@ -68,6 +68,29 @@ html[data-present='true'] {
   font-variant-numeric: tabular-nums;
 }
 
+/* Sleek dark AutoCAD-style thin scrollbars everywhere (replaces bright grey OS bars) */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #2f3b52 transparent;
+}
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background: #2f3b52;
+  border-radius: 999px;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: #475569;
+}
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
 /* one focus ring everywhere */
 :focus-visible {
   outline: 2px solid var(--blue);
