@@ -1,0 +1,43 @@
+{
+  "name": "cad-lab",
+  "version": "7.1.1",
+  "description": "One-command Windows installer for Cad-Lab 2026 (run `npx cad-lab`). Downloads the latest GitHub Release, verifies SHA-256, and launches setup.",
+  "author": "Nissh Maurya <https://github.com/Niss54>",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "cad-lab": "bin/cad-lab.mjs"
+  },
+  "files": [
+    "bin",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "cad",
+    "cad-lab",
+    "autocad",
+    "installer",
+    "windows",
+    "electron",
+    "dxf",
+    "cli",
+    "npx"
+  ],
+  "homepage": "https://cad-lab-gamma.vercel.app",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Niss54/Cad-Lab.git",
+    "directory": "packages/cad-lab-cli"
+  },
+  "bugs": {
+    "url": "https://github.com/Niss54/Cad-Lab/issues"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node test-cli.mjs",
+    "prepublishOnly": "npm test"
+  }
+}

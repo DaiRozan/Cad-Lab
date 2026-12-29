@@ -7,7 +7,8 @@
 Blank-canvas 2D/3D drafting with AutoCAD-style workflow, Dynamic Input HUD, live 2D + 3D split viewports, Hatch & Gradient, Dimension Style Manager, DXF R2000 import/export, and AI-assisted parametric design — by **Nissh Maurya (`Niss54`)**.
 
 [![Version](https://img.shields.io/badge/version-7.1.0-2563eb)](https://github.com/Niss54/Cad-Lab/releases/latest)
-[![npm](https://img.shields.io/npm/v/cad-lab-core?color=cb3837&label=npm%20cad-lab-core)](https://www.npmjs.com/package/cad-lab-core)
+[![npm](https://img.shields.io/npm/v/cad-lab?color=cb3837&label=npx%20cad-lab)](https://www.npmjs.com/package/cad-lab)
+[![npm core](https://img.shields.io/npm/v/cad-lab-core?color=cb3837&label=npm%20cad-lab-core)](https://www.npmjs.com/package/cad-lab-core)
 [![UI CI](https://github.com/Niss54/Cad-Lab/actions/workflows/ui-ci.yml/badge.svg)](https://github.com/Niss54/Cad-Lab/actions/workflows/ui-ci.yml)
 [![Live Web App](https://img.shields.io/badge/web-cad--lab--gamma.vercel.app-0ea5e9)](https://cad-lab-gamma.vercel.app)
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64%20%7C%20Web-1f2937)](#install)
@@ -57,19 +58,27 @@ Every edit and selection updates **simultaneously** in 2D SVG drafting (left) an
 
 ## Install
 
-### Option 1: One-Line Windows Install (PowerShell — Fast IPv4) — Recommended
+### Option 1: One-Command Terminal Install (`npx cad-lab`) — Fastest
+Run this in **PowerShell**, **CMD**, or **Git Bash** (Node.js 18+):
+
+```bash
+npx cad-lab
+```
+Downloads the latest Windows `.exe` from GitHub Releases, verifies **SHA-256**, and launches the installer automatically. (`--silent`, `--no-launch`, `--dry-run`, `--info` supported.)
+
+### Option 2: PowerShell Installer (No Node Required — Fast IPv4)
 Downloads the latest Windows installer directly using `curl.exe -4` (avoids PowerShell IPv6 hangs & slow progress bars), verifies SHA-256, and launches the setup wizard:
 
 ```powershell
 curl.exe -4 -fsSL https://raw.githubusercontent.com/Niss54/Cad-Lab/main/install.ps1 -o "$env:TEMP\cadlab.ps1"; & "$env:TEMP\cadlab.ps1"
 ```
 
-### Option 2: Windows CMD (Fast IPv4, Live Progress Bar)
+### Option 3: Windows CMD (Fast IPv4, Live Progress Bar)
 ```bat
 curl.exe -4 -fSL https://raw.githubusercontent.com/Niss54/Cad-Lab/main/install.cmd -o install.cmd && install.cmd
 ```
 
-### Option 3: Run From Source (Web + Desktop)
+### Option 4: Run From Source (Web + Desktop)
 ```bash
 git clone https://github.com/Niss54/Cad-Lab.git
 cd Cad-Lab
@@ -86,13 +95,13 @@ npm install
 npm run dist:win
 ```
 
-### Option 4: Run Optional Python API Locally
+### Option 5: Run Optional Python API Locally
 ```bash
 pip install -r requirements-cloud.txt
 uvicorn api.app:app --host 127.0.0.1 --port 8080
 ```
 
-### Option 5: Use the Core Engine as an npm Package (`cad-lab-core`)
+### Option 6: Use the Core Engine as an npm Package (`cad-lab-core`)
 ```bash
 npm install cad-lab-core
 ```

@@ -36,3 +36,6 @@ jobs:
       - name: Verify cad-lab-core npm package build
         working-directory: packages/cad-core
         run: npm run build && node test-smoke.mjs
+      - name: Verify cad-lab installer CLI tests
+        working-directory: packages/cad-lab-cli
+        run: npm test
