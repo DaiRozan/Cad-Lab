@@ -1,8 +1,8 @@
 // Which backend this page talks to, decided once on load: the GX10 live, or the replay bundled with the site.
 
-// VITE_API_URL wins; a built UI served by the API itself talks to its own origin
+// VITE_API_URL wins; in dev default to local FastAPI sidecar instead of stale venue IP
 export const API_URL: string = (
-  import.meta.env.VITE_API_URL || (import.meta.env.DEV ? 'http://169.233.72.176:8080' : window.location.origin)
+  import.meta.env.VITE_API_URL || (import.meta.env.DEV ? 'http://127.0.0.1:8080' : window.location.origin)
 ).replace(/\/$/, '')
 
 // what GET /status says; host, machine and call_allowed are optional (older backends don't send them)

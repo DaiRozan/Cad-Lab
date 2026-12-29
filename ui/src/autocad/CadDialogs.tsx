@@ -65,6 +65,70 @@ function PatternPreviewSvg({
   )
 }
 
+export function InputPromptDialog({
+  title,
+  label,
+  defaultValue = '',
+  placeholder,
+  confirmText = 'OK',
+  onConfirm,
+  onClose,
+}: {
+  title: string
+  label?: string
+  defaultValue?: string
+  placeholder?: string
+  confirmText?: string
+  onConfirm: (value: string) => void
+  onClose: () => void
+}) {
+  const [val, setVal] = useState(defaultValue)
+  return (
+    <div
+      className="fixed inset-0 z-[60] grid place-items-center bg-black/70 p-4"
+      onClick={onClose}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') {
+          e.stopPropagation()
+          onClose()
+        }
+      }}
+    >
+      <form
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        onClick={(e) => e.stopPropagation()}
+        onSubmit={(e) => {
+          e.preventDefault()
+          const trimmed = val.trim()
+          if (!trimmed) return
+          onConfirm(trimmed)
+          onClose()
+        }}
+        className="w-[min(92vw,380px)] rounded-lg border border-[#3b475f] bg-[#141923] p-4 text-xs text-[#e2e8f0] shadow-2xl"
+      >
+        <div className="mb-2 flex items-center justify-between font-semibold text-white">
+          <span>{title}</span>
+          <button type="button" onClick={onClose} aria-label="Close" className="rounded px-1 text-[#94a3b8] hover:bg-[#1e2636] hover:text-white">×</button>
+        </div>
+        {label && <label className="mb-1.5 block text-[10.5px] text-[#9aa6ba]">{label}</label>}
+        <input
+          autoFocus
+          value={val}
+          onChange={(e) => setVal(e.target.value)}
+          placeholder={placeholder}
+          className="w-full rounded border border-[#32405a] bg-[#0b0f17] px-2.5 py-1.5 text-xs text-white outline-none focus:border-[#3b82f6]"
+        />
+        <div className="mt-3 flex justify-end gap-2">
+          <button type="button" onClick={onClose} className="rounded border border-[#334155] px-3 py-1 text-[#cbd5e1] hover:bg-[#1f293d]">Cancel</button>
+          <button type="submit" disabled={!val.trim()} className="rounded bg-[#2563eb] px-4 py-1 font-semibold text-white hover:bg-[#1d4ed8] disabled:opacity-45">{confirmText}</button>
+        </div>
+      </form>
+    </div>
+  )
+}
+
 export function HatchGradientDialog({
   selectedCount,
   initialPattern,
@@ -85,7 +149,7 @@ export function HatchGradientDialog({
 
   return (
     <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4" onClick={onClose}>
-      <div className="w-[min(94vw,520px)] rounded-lg border border-[#3b475f] bg-[#141923] p-4 text-xs shadow-2xl" onClick={(e) => e.stopPropagation()}>
+      <div role="dialog" aria-modal="true" aria-label="Hatch and Gradient" className="w-[min(94vw,520px)] rounded-lg border border-[#3b475f] bg-[#141923] p-4 text-xs shadow-2xl" onClick={(e) => e.stopPropagation()}>
         <div className="mb-3 flex items-center justify-between font-semibold text-white">
           <span>Hatch and Gradient</span>
           <button type="button" onClick={onClose}>×</button>
@@ -188,11 +252,12 @@ export function DimensionStyleDialog({
   onClose: () => void
 }) {
   const [selectedId, setSelectedId] = useState(activeId)
+  const [creating, setCreating] = useState(false)
   const st = styles.find((s) => s.id === selectedId) ?? styles[0]
 
   return (
     <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4" onClick={onClose}>
-      <div className="w-[min(94vw,560px)] rounded-lg border border-[#3b475f] bg-[#141923] p-4 text-xs shadow-2xl" onClick={(e) => e.stopPropagation()}>
+      <div role="dialog" aria-modal="true" aria-label="Dimension Style Manager" className="w-[min(94vw,560px)] rounded-lg border border-[#3b475f] bg-[#141923] p-4 text-xs shadow-2xl" onClick={(e) => e.stopPropagation()}>
         <div className="mb-3 flex items-center justify-between font-semibold text-white">
           <span>Dimension Style Manager</span>
           <button type="button" onClick={onClose}>×</button>
@@ -255,13 +320,7 @@ export function DimensionStyleDialog({
             <button type="button" onClick={() => onSetCurrent(st.id)} className="rounded bg-[#2563eb] py-1 font-semibold text-white hover:bg-[#1d4ed8]">Set Current</button>
             <button
               type="button"
-              onClick={() => {
-                const name = window.prompt('New dimension style name:', `Custom-${styles.length + 1}`)
-                if (!name?.trim()) return
-                const ns: DimensionStyle = { ...st, id: `ds_${Date.now()}`, name: name.trim() }
-                onAddStyle(ns)
-                setSelectedId(ns.id)
-              }}
+              onClick={() => setCreating(true)}
               className="rounded border border-[#334155] bg-[#1a2232] py-1 text-[#e2e8f0] hover:bg-[#243047]"
             >
               New...
@@ -270,6 +329,20 @@ export function DimensionStyleDialog({
           </div>
         </div>
       </div>
+      {creating && (
+        <InputPromptDialog
+          title="Create New Dimension Style"
+          label="Style name:"
+          defaultValue={`Custom-${styles.length + 1}`}
+          confirmText="Create"
+          onConfirm={(name) => {
+            const ns: DimensionStyle = { ...st, id: `ds_${Date.now()}`, name }
+            onAddStyle(ns)
+            setSelectedId(ns.id)
+          }}
+          onClose={() => setCreating(false)}
+        />
+      )}
     </div>
   )
 }
@@ -293,7 +366,7 @@ export function InsertBlockDialog({
 
   return (
     <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4" onClick={onClose}>
-      <div className="w-[min(92vw,440px)] rounded-lg border border-[#3b475f] bg-[#141923] p-4 text-xs shadow-2xl" onClick={(e) => e.stopPropagation()}>
+      <div role="dialog" aria-modal="true" aria-label="Insert Block" className="w-[min(92vw,440px)] rounded-lg border border-[#3b475f] bg-[#141923] p-4 text-xs shadow-2xl" onClick={(e) => e.stopPropagation()}>
         <div className="mb-3 flex items-center justify-between font-semibold text-white">
           <span>Insert Block</span>
           <button type="button" onClick={onClose}>×</button>
@@ -374,7 +447,7 @@ export function DesignCenterDialog({
   const [tab, setTab] = useState<'Templates' | 'Blocks' | 'Open Drawings'>('Templates')
   return (
     <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4" onClick={onClose}>
-      <div className="w-[min(94vw,600px)] rounded-lg border border-[#3b475f] bg-[#141923] p-4 text-xs shadow-2xl" onClick={(e) => e.stopPropagation()}>
+      <div role="dialog" aria-modal="true" aria-label="Design Center" className="w-[min(94vw,600px)] rounded-lg border border-[#3b475f] bg-[#141923] p-4 text-xs shadow-2xl" onClick={(e) => e.stopPropagation()}>
         <div className="mb-3 flex items-center justify-between font-semibold text-white">
           <span>Design Center</span>
           <button type="button" onClick={onClose}>×</button>

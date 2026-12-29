@@ -949,7 +949,7 @@ export default function App() {
             </span>
           ))}
         </nav>
-        {mode === 'drawer' && (
+        {mode === 'drawer' && (view === 'design' || view === 'review') && (
           <button
             type="button"
             onClick={() => setDrawerOpen(!drawerOpen)}

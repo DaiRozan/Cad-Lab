@@ -4,7 +4,7 @@ import type { Telemetry } from '../types'
 import { IconActivity } from './icons'
 import ProofButton from './ProofPanel'
 
-// the host the UI actually talks to, e.g. 169.233.72.176:8080
+// the host the UI actually talks to, e.g. 127.0.0.1:8080 or cad-lab-gamma.vercel.app
 export const HOST = (() => {
   try {
     return new URL(API_URL).host
@@ -44,7 +44,7 @@ export function useTelemetry(): { reading: Telemetry | null; reach: Reach } {
       // a hidden tab doesn't poll; it asks again as soon as it shows
       if (document.hidden) return
       try {
-        const res = await fetch(`${API_URL}/telemetry`)
+        const res = await fetch(`${API_URL}/telemetry`, { signal: AbortSignal.timeout(3000) })
         if (!res.ok) throw new Error(res.statusText)
         const body = (await res.json()) as Telemetry
         if (stopped) return
@@ -104,43 +104,43 @@ export default function ChipDashboard({ telemetry: t, reach, host, replay, elaps
   const cores = t?.cpu_cores ?? null
   const busy = cores ? cores.filter((c) => c > 50).length : null
   return (
-    <footer aria-label="Status" className="relative flex h-full items-center gap-3.5 overflow-x-auto border-t border-divider bg-chrome px-4 text-[0.75rem] leading-4 text-secondary">
+    <footer aria-label="Status" className="relative flex h-full items-center gap-2.5 overflow-hidden border-t border-divider bg-chrome px-3 text-[0.72rem] leading-4 text-secondary">
       <span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
-        <span className={`size-2 rounded-full ${reach === 'ok' ? 'bg-success' : 'bg-muted'}`} aria-hidden />
+        <span className={`size-2 shrink-0 rounded-full ${reach === 'ok' ? 'bg-success' : 'bg-muted'}`} aria-hidden />
         <span className="text-ink">{host.name}</span> ·{' '}
-        <span className="num inline-block max-w-[140px] truncate align-bottom" title={host.host}>
+        <span className="num inline-block max-w-[96px] truncate align-bottom" title={host.host}>
           {host.host}
         </span>
         {replay && <span className="rounded-[4px] border border-warning/40 px-1 text-warning">Replay</span>}
-        {reach === 'down' && <span className="text-error">unreachable</span>}
+        {reach === 'down' && <span className="text-error">offline</span>}
       </span>
-      <Cell w="4.25rem" label="GPU utilization">
+      <Cell w="3.9rem" label="GPU utilization">
         GPU <span className="text-ink">{fixed(t?.gpu_util)}</span>%
       </Cell>
-      <Cell w="5rem" label="Qwen tokens per second">
+      <Cell w="4.5rem" label="Qwen tokens per second">
         <span className="text-ink">{fixed(t?.tok_per_s)}</span> tok/s
       </Cell>
-      <Cell w="6.5rem" label="CPU cores above half load">
+      <Cell w="5.75rem" label="CPU cores above half load">
         CPU <span className="text-ink">{busy === null ? DASH : busy}</span>/<span className="text-ink">{cores ? cores.length : DASH}</span> cores
       </Cell>
-      <Cell w="6.25rem" label="checks per second">
-        <span className="text-ink">{fixed(t?.checks_per_s, 1)}</span> checks/s
+      <Cell w="5.5rem" label="checks per second">
+        <span className="text-ink">{fixed(t?.checks_per_s, 1)}</span> chk/s
       </Cell>
-      <Cell w="5.25rem" label="memory used">
+      <Cell w="4.75rem" label="memory used">
         Mem <span className="text-ink">{fixed(t?.mem_used_gb, 1)}</span> GB
       </Cell>
-      <Cell w="5.75rem" label="time since the run started">
+      <Cell w="5.25rem" label="time since the run started">
         Elapsed <span className="text-ink">{elapsed === null ? DASH : clock(elapsed)}</span>
       </Cell>
-      <span className="ml-auto flex shrink-0 items-center gap-3">
+      <span className="ml-auto flex shrink-0 items-center gap-2">
         {voice}
         <button
           type="button"
           onClick={onActivity}
           aria-expanded={activityOpen}
-          className={`ctl flex h-7 items-center gap-1.5 px-2 text-[0.75rem] font-medium ${activityOpen ? 'border-blue text-blue-text' : ''}`}
+          className={`ctl flex h-7 items-center gap-1.5 px-2 text-[0.72rem] font-medium ${activityOpen ? 'border-blue text-blue-text' : ''}`}
         >
-          <IconActivity size={15} />
+          <IconActivity size={14} />
           Activity
         </button>
         <ProofButton />

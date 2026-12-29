@@ -4,6 +4,10 @@ import { API_URL, apiUrl } from '../backend'
 
 export const DEFAULT_VERIFY_API_BASE: string = API_URL
 
+async function fetchWithTimeout(url: string, init?: RequestInit, timeoutMs = 4000): Promise<Response> {
+  return fetch(url, { ...init, signal: init?.signal ?? AbortSignal.timeout(timeoutMs) })
+}
+
 async function parseJson<T>(res: Response): Promise<T> {
   if (!res.ok) {
     const body = await res.json().catch(() => null)
@@ -17,21 +21,21 @@ export const runPhysicsFit = (
   base: string,
   opts: { nominal_mm: 25 | 50; shaft_class: string; delta_t_k: number },
 ) =>
-  fetch(apiUrl('/verify/physics-fit', base), {
+  fetchWithTimeout(apiUrl('/verify/physics-fit', base), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(opts),
   }).then((r) => parseJson<Record<string, Record<string, unknown>>>(r))
 
 export const runBezierCheck = (base: string, radiusMm: number) =>
-  fetch(apiUrl('/verify/bezier', base), {
+  fetchWithTimeout(apiUrl('/verify/bezier', base), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ radius_mm: radiusMm }),
   }).then((r) => parseJson<Record<string, unknown>>(r))
 
 export const runSmsLever = (base: string) =>
-  fetch(apiUrl('/verify/sms-lever', base)).then((r) => parseJson<Record<string, unknown>>(r))
+  fetchWithTimeout(apiUrl('/verify/sms-lever', base)).then((r) => parseJson<Record<string, unknown>>(r))
 
 export const runSampleCi = (base: string) =>
-  fetch(apiUrl('/verify/sample-ci', base)).then((r) => parseJson<{ overall: string; exit_code: number; gates: { name: string; status: string; summary: string }[] }>(r))
+  fetchWithTimeout(apiUrl('/verify/sample-ci', base), undefined, 10000).then((r) => parseJson<{ overall: string; exit_code: number; gates: { name: string; status: string; summary: string }[] }>(r))

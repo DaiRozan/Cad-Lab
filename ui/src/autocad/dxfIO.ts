@@ -96,11 +96,21 @@ export function exportDocToDxf(doc: CadDocument): string {
 }
 
 function escXml(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
+}
+
+function safeColor(c: string | undefined, fallback = '#111827'): string {
+  if (!c) return fallback
+  const t = c.trim()
+  return /^(#[0-9a-fA-F]{3,8}|[a-zA-Z]{3,20})$/.test(t) ? t : fallback
+}
+
+function safeNum(n: number | undefined, fallback = 0): number {
+  return typeof n === 'number' && Number.isFinite(n) ? n : fallback
 }
 
 export function exportDocToSvg(doc: CadDocument, monochrome = false): string {
-  const stroke = (el: CadEntity) => (monochrome ? '#111827' : resolveColor(el, doc.layers))
+  const stroke = (el: CadEntity) => (monochrome ? '#111827' : safeColor(resolveColor(el, doc.layers), '#cbd5e1'))
   const visible = new Set(doc.layers.filter((l) => l.visible && !l.frozen).map((l) => l.id))
   const ents = doc.entities.filter((e) => visible.has(e.layerId))
   const bbox = drawingBBox(ents)
@@ -115,20 +125,68 @@ export function exportDocToSvg(doc: CadDocument, monochrome = false): string {
   const sw = Math.max(0.03, maxSpan * 0.0028)
   const swHeavy = sw * 1.45
 
+  const defs: string[] = []
+  let patIdx = 0
+
   const body = ents
     .map((e) => {
       const c = stroke(e)
-      if (e.type === 'line') return `<line x1="${e.x}" y1="${-(e.y ?? 0)}" x2="${e.x2}" y2="${-(e.y2 ?? 0)}" stroke="${c}" stroke-width="${sw}"/>`
+      if (e.type === 'line') return `<line x1="${safeNum(e.x)}" y1="${-safeNum(e.y)}" x2="${safeNum(e.x2)}" y2="${-safeNum(e.y2)}" stroke="${c}" stroke-width="${sw}"/>`
       if (e.type === 'rect') {
-        const fill = e.hatchPattern === 'solid' ? (monochrome ? '#e5e7eb' : c) : 'none'
-        return `<rect x="${e.x}" y="${-((e.y ?? 0) + (e.h ?? 0))}" width="${e.w}" height="${e.h}" fill="${fill}" fill-opacity="${e.hatchPattern === 'solid' ? '0.65' : '0'}" stroke="${c}" stroke-width="${e.layerId === 'walls' ? swHeavy : sw}"/>`
+        const x = safeNum(e.x)
+        const y = safeNum(e.y)
+        const w = safeNum(e.w)
+        const h = safeNum(e.h)
+        let fill = 'none'
+        let fillOpacity = '0'
+        if (e.hatchPattern) {
+          const hc = monochrome ? '#374151' : safeColor(e.hatchColor, c)
+          const hc2 = monochrome ? '#9ca3af' : safeColor(e.hatchColor2, '#1e3a8a')
+          const ang = safeNum(e.hatchAngle, e.hatchPattern === 'brick' || e.hatchPattern === 'concrete' || e.hatchPattern === 'angle' ? 0 : 45)
+          const sc = Math.max(0.35, Math.min(4, safeNum(e.hatchScale, 1)))
+          if (e.hatchPattern === 'solid') {
+            fill = monochrome ? '#d1d5db' : hc
+            fillOpacity = '0.68'
+          } else if (e.hatchPattern === 'gradient') {
+            const id = `plt-grad-${++patIdx}`
+            defs.push(`<linearGradient id="${id}" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="${hc}" stop-opacity="0.65"/><stop offset="100%" stop-color="${hc2}" stop-opacity="0.72"/></linearGradient>`)
+            fill = `url(#${id})`
+            fillOpacity = '1'
+          } else {
+            const id = `plt-pat-${++patIdx}`
+            const step = (e.hatchPattern === 'concrete' ? 1.2 : 0.9) * sc
+            const bg = monochrome ? '#f3f4f6' : e.hatchPattern === 'brick' ? '#5c2824' : e.hatchPattern === 'concrete' ? '#334155' : '#1e293b'
+            const bgOp = monochrome ? '0.45' : '0.32'
+            const strokeW = Math.max(0.035, 0.055 * sc)
+            let inner = `<rect width="${step}" height="${step}" fill="${bg}" fill-opacity="${bgOp}"/>`
+            if (e.hatchPattern === 'brick') {
+              inner += `<path d="M0 0h${step}M0 ${step / 2}h${step}M${step / 2} 0v${step / 2}M0 ${step / 2}v${step / 2}" stroke="${hc}" stroke-width="${strokeW}" opacity="0.85"/>`
+            } else if (e.hatchPattern === 'concrete') {
+              inner += `<circle cx="${step * 0.22}" cy="${step * 0.3}" r="${0.06 * sc}" fill="${hc}"/><circle cx="${step * 0.75}" cy="${step * 0.65}" r="${0.05 * sc}" fill="${hc}"/><polygon points="${step * 0.4},${step * 0.72} ${step * 0.6},${step * 0.9} ${step * 0.32},${step * 0.95}" fill="${hc}" opacity="0.8"/>`
+            } else if (e.hatchPattern === 'angle') {
+              inner += `<path d="M0 0h${step}M0 0v${step}" stroke="${hc}" stroke-width="${strokeW}" opacity="0.85"/>`
+            } else if (e.hatchPattern === 'ansi32') {
+              inner += `<path d="M0 0v${step}M${step * 0.28} 0v${step}" stroke="${hc}" stroke-width="${strokeW}" opacity="0.85"/>`
+            } else if (e.hatchPattern === 'ansi33') {
+              inner += `<line x1="0" y1="0" x2="0" y2="${step}" stroke="${hc}" stroke-width="${strokeW}" stroke-dasharray="${step * 0.28} ${step * 0.16}" opacity="0.85"/>`
+            } else if (e.hatchPattern === 'ansi34') {
+              inner += `<path d="M0 0v${step}M${step * 0.22} 0v${step}M${step * 0.44} 0v${step}" stroke="${hc}" stroke-width="${strokeW * 0.85}" opacity="0.85"/>`
+            } else {
+              inner += `<line x1="0" y1="0" x2="0" y2="${step}" stroke="${hc}" stroke-width="${e.hatchPattern === 'steel' ? strokeW * 1.4 : strokeW}" opacity="0.85"/>`
+            }
+            defs.push(`<pattern id="${id}" width="${step}" height="${step}" patternUnits="userSpaceOnUse" patternTransform="rotate(${ang})">${inner}</pattern>`)
+            fill = `url(#${id})`
+            fillOpacity = '1'
+          }
+        }
+        return `<rect x="${x}" y="${-(y + h)}" width="${w}" height="${h}" fill="${fill}" fill-opacity="${fillOpacity}" stroke="${c}" stroke-width="${e.layerId === 'walls' ? swHeavy : sw}"/>`
       }
       if (e.type === 'revcloud') {
-        const d = buildRevCloudPath(e.x ?? 0, -((e.y ?? 0) + (e.h ?? 0)), e.w ?? 2, e.h ?? 2, 1.0)
+        const d = buildRevCloudPath(safeNum(e.x), -(safeNum(e.y) + safeNum(e.h, 2)), safeNum(e.w, 2), safeNum(e.h, 2), 1.0)
         return `<path d="${d}" fill="none" stroke="${c}" stroke-width="${sw}"/>`
       }
       if (e.type === 'angular_dim') {
-        const vx = e.x ?? 0, vy = e.y ?? 0, ax = e.x2 ?? vx + 2, ay = e.y2 ?? vy, bx = e.x3 ?? vx, by = e.y3 ?? vy + 2
+        const vx = safeNum(e.x), vy = safeNum(e.y), ax = safeNum(e.x2, vx + 2), ay = safeNum(e.y2, vy), bx = safeNum(e.x3, vx), by = safeNum(e.y3, vy + 2)
         const deg = computeAngleDeg({ x: vx, y: vy }, { x: ax, y: ay }, { x: bx, y: by })
         const r = Math.min(2.6, Math.max(0.8, Math.hypot(ax - vx, ay - vy) * 0.4))
         const fs = Math.max(0.32, maxSpan * 0.024)
@@ -137,8 +195,8 @@ export function exportDocToSvg(doc: CadDocument, monochrome = false): string {
       if (e.type === 'block') {
         const def = getBlockDef(e.blockName)
         if (!def) return ''
-        const sc = e.scale ?? 1
-        const rot = -((e.rotation ?? 0) * 180) / Math.PI
+        const sc = safeNum(e.scale, 1) || 1
+        const rot = -(safeNum(e.rotation) * 180) / Math.PI
         const inner = def.shapes
           .map((s) =>
             s.kind === 'rect'
@@ -150,15 +208,15 @@ export function exportDocToSvg(doc: CadDocument, monochrome = false): string {
                   : `<path d="${blockArcPath(s.cx, -s.cy, s.r, -s.endDeg, -s.startDeg)}" fill="none" stroke="${c}" stroke-width="${sw / sc}"/>`,
           )
           .join('')
-        return `<g transform="translate(${e.x ?? 0}, ${-(e.y ?? 0)}) rotate(${rot}) scale(${sc})">${inner}</g>`
+        return `<g transform="translate(${safeNum(e.x)}, ${-safeNum(e.y)}) rotate(${rot}) scale(${sc})">${inner}</g>`
       }
-      if (e.type === 'circle') return `<circle cx="${e.x}" cy="${-(e.y ?? 0)}" r="${e.r}" fill="none" stroke="${c}" stroke-width="${sw}"/>`
+      if (e.type === 'circle') return `<circle cx="${safeNum(e.x)}" cy="${-safeNum(e.y)}" r="${safeNum(e.r)}" fill="none" stroke="${c}" stroke-width="${sw}"/>`
       if (e.type === 'arc') {
-        const cx = e.x ?? 0
-        const cy = e.y ?? 0
-        const r = e.r ?? 1
-        const sa = e.startAngle ?? 0
-        const ea = e.endAngle ?? Math.PI / 2
+        const cx = safeNum(e.x)
+        const cy = safeNum(e.y)
+        const r = safeNum(e.r, 1)
+        const sa = safeNum(e.startAngle)
+        const ea = safeNum(e.endAngle, Math.PI / 2)
         const x1 = cx + r * Math.cos(sa)
         const y1 = cy + r * Math.sin(sa)
         const x2 = cx + r * Math.cos(ea)
@@ -167,21 +225,21 @@ export function exportDocToSvg(doc: CadDocument, monochrome = false): string {
         return `<path d="M ${x1} ${-y1} A ${r} ${r} 0 ${large} 0 ${x2} ${-y2}" fill="none" stroke="${c}" stroke-width="${sw}"/>`
       }
       if ((e.type === 'polyline' || e.type === 'spline') && e.points?.length) {
-        const pts = e.points.map((p) => `${p.x},${-p.y}`).join(' ')
+        const pts = e.points.map((p) => `${safeNum(p.x)},${-safeNum(p.y)}`).join(' ')
         return e.closed
           ? `<polygon points="${pts}" fill="none" stroke="${c}" stroke-width="${sw}"/>`
           : `<polyline points="${pts}" fill="none" stroke="${c}" stroke-width="${sw}"/>`
       }
       if (e.type === 'text') {
-        const fs = e.fontSize ?? maxSpan * 0.024
-        return `<text x="${e.x}" y="${-(e.y ?? 0)}" fill="${c}" font-size="${fs}" text-anchor="middle" font-family="Arial, sans-serif">${escXml(e.text ?? '')}</text>`
+        const fs = safeNum(e.fontSize, maxSpan * 0.024)
+        return `<text x="${safeNum(e.x)}" y="${-safeNum(e.y)}" fill="${c}" font-size="${fs}" text-anchor="middle" font-family="Arial, sans-serif">${escXml(e.text ?? '')}</text>`
       }
       if (e.type === 'dimension') {
-        const x1 = e.x ?? 0
-        const y1 = e.y ?? 0
-        const x2 = e.x2 ?? x1
-        const y2 = e.y2 ?? y1
-        const off = e.dimOffset ?? Math.max(1.2, maxSpan * 0.055)
+        const x1 = safeNum(e.x)
+        const y1 = safeNum(e.y)
+        const x2 = safeNum(e.x2, x1)
+        const y2 = safeNum(e.y2, y1)
+        const off = safeNum(e.dimOffset, Math.max(1.2, maxSpan * 0.055))
         const dx = x2 - x1
         const dy = y2 - y1
         const len = Math.hypot(dx, dy) || 1
@@ -205,7 +263,8 @@ export function exportDocToSvg(doc: CadDocument, monochrome = false): string {
       return ''
     })
     .join('\n')
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" preserveAspectRatio="xMidYMid meet" viewBox="${minX} ${-maxY} ${maxX - minX} ${maxY - minY}" style="background:${monochrome ? '#fff' : '#0f1218'}">\n${body}\n</svg>`
+  const defsBlock = defs.length ? `<defs>\n${defs.join('\n')}\n</defs>\n` : ''
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" preserveAspectRatio="xMidYMid meet" viewBox="${minX} ${-maxY} ${maxX - minX} ${maxY - minY}" style="background:${monochrome ? '#fff' : '#0f1218'}">\n${defsBlock}${body}\n</svg>`
 }
 
 // Lightweight DXF ASCII importer for LINE, LWPOLYLINE, CIRCLE, TEXT

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { InputPromptDialog } from './CadDialogs'
 import QuickCalc from './QuickCalc'
 import { VISUAL_STYLES, type CadDocument, type CadEntity, type CadLayer, type Linetype, type VisualStyle } from './types'
 
@@ -30,6 +31,7 @@ export default function RightDockPanels({
   onSendCalcToCmd,
 }: Props) {
   const [layerQuery, setLayerQuery] = useState('')
+  const [addingLayer, setAddingLayer] = useState(false)
   const filteredLayers = doc.layers.filter((l) => l.name.toLowerCase().includes(layerQuery.trim().toLowerCase()))
 
   return (
@@ -187,10 +189,7 @@ export default function RightDockPanels({
               <button
                 type="button"
                 title="New Layer"
-                onClick={() => {
-                  const name = window.prompt('New layer name:', `Layer${doc.layers.length}`)
-                  if (name?.trim()) onAddLayer(name.trim())
-                }}
+                onClick={() => setAddingLayer(true)}
                 className="rounded border border-[#2e3a52] bg-[#192233] px-1.5 py-0.5 text-[9px] text-[#93c5fd] hover:border-[#3b82f6]"
               >
                 +
@@ -270,6 +269,16 @@ export default function RightDockPanels({
           </div>
         </div>
       </aside>
+      {addingLayer && (
+        <InputPromptDialog
+          title="New Layer"
+          label="Layer name:"
+          defaultValue={`Layer${doc.layers.length}`}
+          confirmText="Create"
+          onConfirm={(name) => onAddLayer(name)}
+          onClose={() => setAddingLayer(false)}
+        />
+      )}
     </div>
   )
 }

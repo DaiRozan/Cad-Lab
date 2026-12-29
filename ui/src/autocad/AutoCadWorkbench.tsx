@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { aiEditCadElement, aiGenerateCadEntities, getPreset, isAiReady, loadAiConfig, type AiConfig } from '../ai/aiProviders'
 import AiSettingsModal from '../ai/AiSettingsModal'
 import { blockArcPath, getBlockDef } from './blocks'
-import { DesignCenterDialog, DimensionStyleDialog, HatchGradientDialog, InsertBlockDialog } from './CadDialogs'
+import { DesignCenterDialog, DimensionStyleDialog, HatchGradientDialog, InputPromptDialog, InsertBlockDialog } from './CadDialogs'
 import CadViewport3D from './CadViewport3D'
 import { COMMAND_ALIASES, COMMAND_HELP, parseCoordInput } from './commands'
 import { exportDocToDxf, exportDocToSvg, importDxfText } from './dxfIO'
@@ -184,6 +184,13 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
         ],
   )
   const [inlineEdit, setInlineEdit] = useState<{ id: string; text: string; x: number; y: number } | null>(null)
+  const [promptModal, setPromptModal] = useState<{
+    title: string
+    label: string
+    defaultValue: string
+    confirmText: string
+    onConfirm: (val: string) => void
+  } | null>(null)
   const [nativeCaps, setNativeCaps] = useState<{ rustParser: boolean; cppSidecar: boolean } | null>(null)
 
   useEffect(() => {
@@ -623,8 +630,14 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
         return
       }
       if (tool === 'text') {
-        const label = window.prompt('Enter text annotation:', 'Room Note')
-        if (label) commitEntities([...doc.entities, { ...base, type: 'text', layerId: 'text', x: pt.x, y: pt.y, text: label, fontSize: 0.85, label }], `TEXT "${label}"`)
+        setPromptModal({
+          title: 'Add Text Annotation',
+          label: 'Enter text:',
+          defaultValue: 'Room Note',
+          confirmText: 'Place',
+          onConfirm: (label) =>
+            commitEntities([...doc.entities, { ...base, type: 'text', layerId: 'text', x: pt.x, y: pt.y, text: label, fontSize: 0.85, label }], `TEXT "${label}"`),
+        })
         return
       }
       if (tool === 'table') {
@@ -719,8 +732,16 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
         setDraftPoints([pts[1]])
         setLastTool('line')
       } else if (tool === 'leader' && pts.length === 2) {
-        const note = window.prompt('Leader callout:', 'Note') || 'Callout'
-        commitEntities([...doc.entities, { ...base, type: 'leader', layerId: 'dimensions', x: pts[0].x, y: pts[0].y, x2: pts[1].x, y2: pts[1].y, text: note, fontSize: 0.6 }], `LEADER "${note}"`)
+        const p0 = pts[0]
+        const p1 = pts[1]
+        setPromptModal({
+          title: 'Leader Callout',
+          label: 'Callout text:',
+          defaultValue: 'Note',
+          confirmText: 'Place',
+          onConfirm: (note) =>
+            commitEntities([...doc.entities, { ...base, type: 'leader', layerId: 'dimensions', x: p0.x, y: p0.y, x2: p1.x, y2: p1.y, text: note, fontSize: 0.6 }], `LEADER "${note}"`),
+        })
         setDraftPoints([])
       } else if (tool === 'rect' && pts.length === 2) {
         const x = Math.min(pts[0].x, pts[1].x), y = Math.min(pts[0].y, pts[1].y)
@@ -815,8 +836,13 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
       } else if (action === 'check') {
         pushLog(auditDrawing(doc))
       } else if (action === 'ai') {
-        const prompt = window.prompt('AI floor plan prompt:', '3BHK 36x24')
-        if (prompt) applyAiPrompt(prompt)
+        setPromptModal({
+          title: 'AI Floor Plan Generator',
+          label: 'Describe your floor plan or diagram (e.g. 3BHK 36x24):',
+          defaultValue: '3BHK 36x24',
+          confirmText: 'Generate',
+          onConfirm: (prompt) => void applyAiPrompt(prompt),
+        })
       }
     },
     [doc, selectedIds, pushLog, applyAiPrompt],
@@ -1016,16 +1042,38 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
     return { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2, w: b.maxX - b.minX, h: b.maxY - b.minY }
   }, [selectedEntity, cam.cx, cam.cy, vb.w, vb.h])
 
-  const ribbonBtn = (t: CadTool, label: string, icon: string) => (
+  const ribbonBtn = (t: CadTool, label: string, icon: string, compact = false) => (
     <button
       type="button"
       onClick={() => { setTool(t); setDraftPoints([]); pushLog(`Command: ${label.toUpperCase()}`) }}
-      className={`flex flex-col items-center justify-center rounded px-1.5 py-1 text-[9.5px] leading-tight transition ${
+      className={`flex shrink-0 items-center justify-center rounded whitespace-nowrap transition ${
+        compact ? 'h-[26px] gap-1 px-1.5 text-[9.5px]' : 'min-w-[44px] flex-col px-1.5 py-1 text-[9.5px] leading-tight'
+      } ${
         tool === t ? 'bg-[#1e3a5f] text-white ring-1 ring-[#3b82f6]' : 'text-[#cbd5e1] hover:bg-[#1f293d] hover:text-white'
       }`}
     >
-      <span className="text-[13px] leading-none">{icon}</span>
-      <span className="mt-0.5">{label}</span>
+      <span className={`${compact ? 'text-[11px]' : 'text-[13px]'} leading-none`}>{icon}</span>
+      <span className={compact ? '' : 'mt-0.5'}>{label}</span>
+    </button>
+  )
+
+  const ribbonPanel = (title: string, children: React.ReactNode, last = false) => (
+    <div className={`flex shrink-0 flex-col justify-between ${last ? '' : 'border-r border-[#2b3446] pr-2.5'}`}>
+      <div className="flex flex-1 items-center gap-1">{children}</div>
+      <span className="mt-0.5 text-center text-[8.5px] leading-none text-[#7c889e]">{title}</span>
+    </div>
+  )
+
+  const ribbonActionBtn = (label: string, onClick: () => void, accent = false, title?: string) => (
+    <button
+      type="button"
+      title={title}
+      onClick={onClick}
+      className={`shrink-0 rounded px-2 py-1 text-[9.5px] whitespace-nowrap transition ${
+        accent ? 'bg-[#2563eb] font-semibold text-white hover:bg-[#1d4ed8]' : 'bg-[#1f293d] text-[#e2e8f0] hover:bg-[#2a3852]'
+      }`}
+    >
+      {label}
     </button>
   )
 
@@ -1097,8 +1145,6 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
             type="button"
             onClick={() => {
               setRibbonTab(tab)
-              if (tab === 'Collaborate' && onOpenExternalTab) onOpenExternalTab('collab')
-              if (tab === 'Output') setShowPlotModal(true)
               if (tab === 'Insert') setShowLeftPalette(true)
             }}
             className={`whitespace-nowrap border-b-2 px-2 py-1 transition ${
@@ -1115,113 +1161,184 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
         )}
       </nav>
 
-      {/* Ribbon Toolbar matching media_1798369664926_e89bd189.jpg panel order */}
-      <section className="flex h-[76px] shrink-0 items-stretch gap-2 overflow-x-auto border-b border-[#252c3b] bg-[#171c27] px-2.5 py-1">
-        {/* Modify */}
-        <div className="flex flex-col justify-between border-r border-[#2b3446] pr-2.5">
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => { setTool('select'); setDraftPoints([]) }}
-              className={`flex h-11 flex-col items-center justify-center rounded px-2.5 text-[9.5px] font-medium transition ${
-                tool === 'select' ? 'bg-[#1d4ed8] text-white' : 'bg-[#101622] text-[#cbd5e1] hover:bg-[#1f293d]'
-              }`}
-            >
-              <span className="text-[14px] leading-none">↖</span>
-              <span className="mt-0.5">Select</span>
-            </button>
-            <div className="grid grid-cols-5 gap-0.5">
-              {ribbonBtn('move', 'Move', '✢')}
-              {ribbonBtn('copy', 'Copy', '⧉')}
-              {ribbonBtn('scale', 'Scale', '⤢')}
-              {ribbonBtn('rotate', 'Rotate', '↻')}
-              {ribbonBtn('mirror', 'Mirror', '◫')}
-              {ribbonBtn('trim', 'Trim', '✂')}
-              {ribbonBtn('extend', 'Extend', '⇥')}
-              {ribbonBtn('fillet', 'Fillet', '╭')}
-              {ribbonBtn('chamfer', 'Chamfer', '⟋')}
-              {ribbonBtn('array', 'Array', '⊞')}
-            </div>
-          </div>
-          <span className="text-center text-[8.5px] text-[#7c889e]">Modify</span>
-        </div>
+      {/* Context-aware Ribbon Toolbar — switches panels per tab without overlap */}
+      <section className="flex min-h-[82px] shrink-0 items-stretch gap-2.5 overflow-x-auto border-b border-[#252c3b] bg-[#171c27] px-2.5 py-1.5">
+        {ribbonTab === 'Home' && (
+          <>
+            {ribbonPanel(
+              'Modify',
+              <>
+                <button
+                  type="button"
+                  onClick={() => { setTool('select'); setDraftPoints([]) }}
+                  className={`flex h-[54px] shrink-0 flex-col items-center justify-center rounded px-2.5 text-[9.5px] font-medium transition ${
+                    tool === 'select' ? 'bg-[#1d4ed8] text-white' : 'bg-[#101622] text-[#cbd5e1] hover:bg-[#1f293d]'
+                  }`}
+                >
+                  <span className="text-[14px] leading-none">↖</span>
+                  <span className="mt-1">Select</span>
+                </button>
+                <div className="grid shrink-0 grid-cols-5 gap-1">
+                  {ribbonBtn('move', 'Move', '✢', true)}
+                  {ribbonBtn('copy', 'Copy', '⧉', true)}
+                  {ribbonBtn('scale', 'Scale', '⤢', true)}
+                  {ribbonBtn('rotate', 'Rotate', '↻', true)}
+                  {ribbonBtn('mirror', 'Mirror', '◫', true)}
+                  {ribbonBtn('trim', 'Trim', '✂', true)}
+                  {ribbonBtn('extend', 'Extend', '⇥', true)}
+                  {ribbonBtn('fillet', 'Fillet', '╭', true)}
+                  {ribbonBtn('chamfer', 'Chamfer', '⟋', true)}
+                  {ribbonBtn('array', 'Array', '⊞', true)}
+                </div>
+              </>,
+            )}
 
-        {/* Draw */}
-        <div className="flex flex-col justify-between border-r border-[#2b3446] pr-2.5">
-          <div className="flex items-center gap-0.5">
-            {ribbonBtn('line', 'Line', '╱')}
-            {ribbonBtn('polyline', 'Polyline', '⌇')}
-            {ribbonBtn('circle', 'Circle', '◯')}
-            {ribbonBtn('arc', 'Arc', '⌒')}
-            {ribbonBtn('rect', 'Rect', '▭')}
-            {ribbonBtn('revcloud', 'Cloud', '☁')}
-          </div>
-          <span className="text-center text-[8.5px] text-[#7c889e]">Draw</span>
-        </div>
+            {ribbonPanel(
+              'Draw',
+              <div className="flex shrink-0 items-center gap-0.5">
+                {ribbonBtn('line', 'Line', '╱')}
+                {ribbonBtn('polyline', 'Polyline', '⌇')}
+                {ribbonBtn('circle', 'Circle', '◯')}
+                {ribbonBtn('arc', 'Arc', '⌒')}
+                {ribbonBtn('rect', 'Rect', '▭')}
+                {ribbonBtn('revcloud', 'Cloud', '☁')}
+              </div>,
+            )}
 
-        {/* Annotation */}
-        <div className="flex flex-col justify-between border-r border-[#2b3446] pr-2.5">
-          <div className="flex items-center gap-0.5">
-            {ribbonBtn('text', 'Text', 'A')}
-            {ribbonBtn('dimension', 'Dimension', '↔')}
-            {ribbonBtn('leader', 'Leader', '↗')}
-            {ribbonBtn('table', 'Table', '▦')}
-            <button type="button" onClick={() => setShowDimStyleDlg(true)} className="ml-0.5 rounded bg-[#1f293d] px-1.5 py-1 text-[8.5px] text-[#93c5fd] hover:bg-[#2a3852]">DimStyle</button>
-          </div>
-          <span className="text-center text-[8.5px] text-[#7c889e]">Annotation</span>
-        </div>
+            {ribbonPanel(
+              'Annotation',
+              <div className="flex shrink-0 items-center gap-0.5">
+                {ribbonBtn('text', 'Text', 'A')}
+                {ribbonBtn('dimension', 'Dimension', '↔')}
+                {ribbonBtn('leader', 'Leader', '↗')}
+                {ribbonBtn('table', 'Table', '▦')}
+                {ribbonActionBtn('DimStyle', () => setShowDimStyleDlg(true))}
+              </div>,
+            )}
 
-        {/* Layers / Block / Hatch */}
-        <div className="flex flex-col justify-between border-r border-[#2b3446] pr-2.5">
-          <div className="flex items-center gap-1 pt-0.5">
-            <select
-              value={doc.activeLayerId}
-              onChange={(e) => updateDoc((d) => ({ ...d, activeLayerId: e.target.value }))}
-              className="rounded border border-[#2f394e] bg-[#0c1017] px-1.5 py-1 text-[10px] text-white"
-            >
-              {doc.layers.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
-            </select>
-            <button type="button" onClick={() => setShowInsertDlg(true)} className="rounded bg-[#1f293d] px-1.5 py-1 text-[9.5px] text-[#e2e8f0] hover:bg-[#2a3852]">Insert</button>
-            <button type="button" onClick={() => setShowHatchDlg(true)} className="rounded bg-[#1f293d] px-1.5 py-1 text-[9.5px] text-[#e2e8f0] hover:bg-[#2a3852]">Hatch</button>
-          </div>
-          <span className="text-center text-[8.5px] text-[#7c889e]">Layers &amp; Block</span>
-        </div>
+            {ribbonPanel(
+              'Layers & Block',
+              <>
+                <select
+                  value={doc.activeLayerId}
+                  onChange={(e) => updateDoc((d) => ({ ...d, activeLayerId: e.target.value }))}
+                  className="shrink-0 rounded border border-[#2f394e] bg-[#0c1017] px-1.5 py-1 text-[10px] text-white"
+                >
+                  {doc.layers.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+                </select>
+                {ribbonActionBtn('Insert', () => setShowInsertDlg(true))}
+                {ribbonActionBtn('Hatch', () => setShowHatchDlg(true))}
+              </>,
+            )}
 
-        {/* Utilities */}
-        <div className="flex flex-col justify-between border-r border-[#2b3446] pr-2.5">
-          <div className="flex items-center gap-1 pt-0.5">
-            <button type="button" onClick={() => { setTool('matchprop'); setMatchSource(null); pushLog('MATCHPROP: click source object.') }} className={`rounded px-1.5 py-1 text-[9.5px] ${tool === 'matchprop' ? 'bg-[#1d4ed8] text-white' : 'bg-[#1f293d] text-[#e2e8f0] hover:bg-[#2a3852]'}`}>Match</button>
-            <button type="button" onClick={handleGroupSelected} className="rounded bg-[#1f293d] px-1.5 py-1 text-[9.5px] text-[#e2e8f0] hover:bg-[#2a3852]">Group</button>
-            <button type="button" onClick={() => setShowDesignCenter(true)} className="rounded bg-[#1f293d] px-1.5 py-1 text-[9.5px] text-[#93c5fd] hover:bg-[#2a3852]">Design Ctr</button>
-          </div>
-          <span className="text-center text-[8.5px] text-[#7c889e]">Utilities</span>
-        </div>
+            {ribbonPanel(
+              'Utilities',
+              <>
+                <button type="button" onClick={() => { setTool('matchprop'); setMatchSource(null); pushLog('MATCHPROP: click source object.') }} className={`shrink-0 rounded px-2 py-1 text-[9.5px] whitespace-nowrap ${tool === 'matchprop' ? 'bg-[#1d4ed8] text-white' : 'bg-[#1f293d] text-[#e2e8f0] hover:bg-[#2a3852]'}`}>Match</button>
+                {ribbonActionBtn('Group', handleGroupSelected)}
+                {ribbonActionBtn('Design Ctr', () => setShowDesignCenter(true))}
+              </>,
+            )}
 
-        {/* Clipboard */}
-        <div className="flex flex-col justify-between border-r border-[#2b3446] pr-2.5">
-          <div className="flex items-center gap-1 pt-0.5">
-            <button type="button" onClick={handleCopyClipboard} className="rounded bg-[#1f293d] px-2 py-1 text-[9.5px] text-[#e2e8f0] hover:bg-[#2a3852]">Copy</button>
-            <button type="button" onClick={handlePasteClipboard} className="rounded bg-[#1f293d] px-2 py-1 text-[9.5px] text-[#e2e8f0] hover:bg-[#2a3852]">Paste</button>
-          </div>
-          <span className="text-center text-[8.5px] text-[#7c889e]">Clipboard</span>
-        </div>
+            {ribbonPanel(
+              'Clipboard',
+              <>
+                {ribbonActionBtn('Copy', handleCopyClipboard)}
+                {ribbonActionBtn('Paste', handlePasteClipboard)}
+              </>,
+            )}
 
-        {/* View / Export */}
-        <div className="flex flex-col justify-between">
-          <div className="flex items-center gap-1 pt-0.5">
-            <button type="button" onClick={handleZoomExtents} className="rounded bg-[#1f293d] px-2 py-1 text-[9.5px] text-white hover:bg-[#2a3852]">Fit</button>
-            <button
-              type="button"
-              onClick={() => handleSetVisualStyle(doc.visualStyle === '2D Wireframe' ? 'Shaded with Edges' : '2D Wireframe')}
-              className={`rounded px-2 py-1 text-[9.5px] font-medium ${doc.visualStyle !== '2D Wireframe' ? 'bg-[#1d4ed8] text-white' : 'bg-[#1f293d] text-[#93c5fd] hover:bg-[#2a3852]'}`}
-            >
-              {doc.visualStyle === '2D Wireframe' ? '3D View' : '2D View'}
-            </button>
-            <button type="button" onClick={() => setShowPlotModal(true)} className="rounded bg-[#2563eb] px-2 py-1 text-[9.5px] font-semibold text-white hover:bg-[#1d4ed8]">Plot</button>
-            <button type="button" onClick={() => void handleExportDxf()} className="rounded bg-[#1f293d] px-2 py-1 text-[9.5px] text-[#93c5fd] hover:bg-[#2a3852]">DXF</button>
-          </div>
-          <span className="text-center text-[8.5px] text-[#7c889e]">View / Output</span>
-        </div>
+            {ribbonPanel(
+              'View / Output',
+              <>
+                {ribbonActionBtn('Fit', handleZoomExtents)}
+                <button
+                  type="button"
+                  onClick={() => handleSetVisualStyle(doc.visualStyle === '2D Wireframe' ? 'Shaded with Edges' : '2D Wireframe')}
+                  className={`shrink-0 rounded px-2 py-1 text-[9.5px] font-medium whitespace-nowrap ${doc.visualStyle !== '2D Wireframe' ? 'bg-[#1d4ed8] text-white' : 'bg-[#1f293d] text-[#93c5fd] hover:bg-[#2a3852]'}`}
+                >
+                  {doc.visualStyle === '2D Wireframe' ? '3D View' : '2D View'}
+                </button>
+                {ribbonActionBtn('Plot', () => setShowPlotModal(true), true)}
+                {ribbonActionBtn('DXF', () => void handleExportDxf())}
+              </>,
+              true,
+            )}
+          </>
+        )}
+
+        {ribbonTab === 'Insert' && (
+          <>
+            {ribbonPanel('Blocks', <>{ribbonActionBtn('Insert Block…', () => setShowInsertDlg(true), true)}{ribbonActionBtn('Design Center', () => setShowDesignCenter(true))}{ribbonActionBtn('Tool Palettes', () => setShowLeftPalette(true))}</>)}
+            {ribbonPanel('Drawings & Files', <>{ribbonActionBtn('Open DXF / JSON', () => void handleOpenFile())}{ribbonActionBtn('New Drawing', handleNewDoc)}</>)}
+            {ribbonPanel('Templates', <>{ribbonActionBtn("30'×20' 2BHK", () => handleLoadTemplate('30x20'))}{ribbonActionBtn("36'×24' 3BHK", () => handleLoadTemplate('36x24'))}{ribbonActionBtn('15×10m Metric', () => handleLoadTemplate('15x10m'))}</>, true)}
+          </>
+        )}
+
+        {ribbonTab === 'Annotate' && (
+          <>
+            {ribbonPanel('Text', <>{ribbonBtn('text', 'Text', 'A')}{ribbonBtn('leader', 'Leader', '↗')}{ribbonBtn('table', 'Table', '▦')}</>)}
+            {ribbonPanel('Dimensions', <>{ribbonBtn('dimension', 'Linear', '↔')}{ribbonBtn('dim_aligned', 'Aligned', '⤢')}{ribbonBtn('dim_angular', 'Angular', '∠')}{ribbonActionBtn('DimStyle Manager', () => setShowDimStyleDlg(true), true)}</>)}
+            {ribbonPanel('Markup & Hatch', <>{ribbonBtn('revcloud', 'RevCloud', '☁')}{ribbonActionBtn('Hatch & Gradient', () => setShowHatchDlg(true))}</>, true)}
+          </>
+        )}
+
+        {ribbonTab === 'Parametric' && (
+          <>
+            {ribbonPanel('Drafting Aids', <>{ribbonActionBtn(`Ortho: ${settings.ortho ? 'ON' : 'OFF'} (F8)`, () => setSettings((s) => ({ ...s, ortho: !s.ortho })), settings.ortho)}{ribbonActionBtn(`OSNAP: ${settings.osnap ? 'ON' : 'OFF'} (F3)`, () => setSettings((s) => ({ ...s, osnap: !s.osnap })), settings.osnap)}{ribbonActionBtn(`Polar: ${settings.polar ? 'ON' : 'OFF'}`, () => setSettings((s) => ({ ...s, polar: !s.polar })), settings.polar)}</>)}
+            {ribbonPanel('Geometry Verify', <>{ribbonActionBtn('Audit Drawing', () => handleUtility('check'))}{ribbonActionBtn('List Entity', () => handleUtility('list'))}{onOpenExternalTab && ribbonActionBtn('Open Verify Suite ↗', () => onOpenExternalTab('verify'), true)}</>, true)}
+          </>
+        )}
+
+        {ribbonTab === 'View' && (
+          <>
+            {ribbonPanel('Viewport Layout', <>{ribbonActionBtn('Single (1)', () => setVpMode('single'), vpMode === 'single')}{ribbonActionBtn('Split Vertical (2V)', () => setVpMode('2v'), vpMode === '2v')}{ribbonActionBtn('Split Horizontal (2H)', () => setVpMode('2h'), vpMode === '2h')}</>)}
+            {ribbonPanel('Visual Style', <>{ribbonActionBtn('2D Wireframe', () => handleSetVisualStyle('2D Wireframe'), doc.visualStyle === '2D Wireframe')}{ribbonActionBtn('Shaded w/ Edges', () => handleSetVisualStyle('Shaded with Edges'), doc.visualStyle === 'Shaded with Edges')}{ribbonActionBtn('Conceptual', () => handleSetVisualStyle('Conceptual'), doc.visualStyle === 'Conceptual')}{ribbonActionBtn('Realistic', () => handleSetVisualStyle('Realistic'), doc.visualStyle === 'Realistic')}</>)}
+            {ribbonPanel('Navigate', <>{ribbonActionBtn('Zoom Extents', handleZoomExtents)}{ribbonActionBtn('Toggle Palettes', () => setShowLeftPalette((s) => !s))}</>, true)}
+          </>
+        )}
+
+        {ribbonTab === 'Manage' && (
+          <>
+            {ribbonPanel('History', <>{ribbonActionBtn('Undo (Ctrl+Z)', handleUndo)}{ribbonActionBtn('Redo (Ctrl+Y)', handleRedo)}</>)}
+            {ribbonPanel('Standards', <>{ribbonActionBtn('DimStyle Manager', () => setShowDimStyleDlg(true))}{ribbonActionBtn('Hatch Dialog', () => setShowHatchDlg(true))}{ribbonActionBtn('AI Key Settings', () => setShowAiModal(true), true)}</>)}
+            {ribbonPanel('Performance', <>{ribbonActionBtn('Audit / Check', () => handleUtility('check'))}{onOpenExternalTab && ribbonActionBtn('Open Perf Profiler ↗', () => onOpenExternalTab('perf'))}</>, true)}
+          </>
+        )}
+
+        {ribbonTab === 'Output' && (
+          <>
+            {ribbonPanel('Plot', <>{ribbonActionBtn('Plot - Model…', () => setShowPlotModal(true), true)}{ribbonActionBtn('Export Vector SVG', () => { setPlot((p) => ({ ...p, printer: 'svg' })); setShowPlotModal(true) })}{ribbonActionBtn('Export DXF R2000', () => void handleExportDxf())}</>)}
+            {ribbonPanel('Save & Share', <>{ribbonActionBtn('Save (.cadlab.json)', () => void handleSaveFile(false))}{ribbonActionBtn('Save As…', () => void handleSaveFile(true))}</>, true)}
+          </>
+        )}
+
+        {ribbonTab === 'Add-ins' && (
+          <>
+            {ribbonPanel('AI Connections', <>{ribbonActionBtn('Configure AI Provider Key', () => setShowAiModal(true), true)}{ribbonActionBtn('AI Floor Plan Prompt…', () => handleUtility('ai'))}</>)}
+            {ribbonPanel('Interoperability', <>{onOpenExternalTab && ribbonActionBtn('Open Interop Hub ↗', () => onOpenExternalTab('interop'))}{onOpenExternalTab && ribbonActionBtn('Open Verify Suite ↗', () => onOpenExternalTab('verify'))}</>, true)}
+          </>
+        )}
+
+        {ribbonTab === 'Collaborate' && (
+          <>
+            {ribbonPanel('Local Revisions', <>{ribbonActionBtn('Save Snapshot', () => void handleSaveFile(false))}{ribbonActionBtn('Export DXF Share', () => void handleExportDxf())}</>)}
+            {ribbonPanel('Team Hub', <>{onOpenExternalTab && ribbonActionBtn('Open Collaboration Hub ↗', () => onOpenExternalTab('collab'), true)}</>, true)}
+          </>
+        )}
+
+        {ribbonTab === 'Express Tools' && (
+          <>
+            {ribbonPanel('Modify Fast', <>{ribbonActionBtn('Explode', handleExplodeSelected)}{ribbonActionBtn('Group', handleGroupSelected)}{ribbonBtn('offset', 'Offset', '◫', true)}</>)}
+            {ribbonPanel('Measure', <>{ribbonActionBtn('Distance', () => handleUtility('measure'))}{ribbonActionBtn('Area', () => handleUtility('area'))}{ribbonActionBtn('ID Point', () => handleUtility('id'))}</>, true)}
+          </>
+        )}
+
+        {ribbonTab === 'Featured Apps' && (
+          <>
+            {ribbonPanel('Cad-Lab Suites', <>{onOpenExternalTab && ribbonActionBtn('3D Design View ↗', () => onOpenExternalTab('design'))}{onOpenExternalTab && ribbonActionBtn('Perf Profiler ↗', () => onOpenExternalTab('perf'))}{onOpenExternalTab && ribbonActionBtn('Interop Engine ↗', () => onOpenExternalTab('interop'))}{onOpenExternalTab && ribbonActionBtn('Verify CI ↗', () => onOpenExternalTab('verify'))}</>, true)}
+          </>
+        )}
       </section>
 
       {/* Main 3-Column Body */}
@@ -1690,9 +1807,20 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
 
             {showAiModal && <AiSettingsModal onClose={() => setShowAiModal(false)} onSaved={(c) => { setAiCfg(c); pushLog(`AI configured: ${getPreset(c.provider).name} (${c.model}) — stored locally.`) }} />}
 
+            {promptModal && (
+              <InputPromptDialog
+                title={promptModal.title}
+                label={promptModal.label}
+                defaultValue={promptModal.defaultValue}
+                confirmText={promptModal.confirmText}
+                onConfirm={promptModal.onConfirm}
+                onClose={() => setPromptModal(null)}
+              />
+            )}
+
             {showPlotModal && (
               <div className="fixed inset-0 z-50 grid place-items-center bg-black/75 p-6" onClick={() => setShowPlotModal(false)}>
-                <div className="flex h-[78vh] w-[min(92vw,760px)] flex-col rounded-lg border border-[#3b475f] bg-[#141923] p-4 text-xs shadow-2xl" onClick={(e) => e.stopPropagation()}>
+                <div role="dialog" aria-modal="true" aria-label={`Plot - Model (${doc.name})`} className="flex h-[78vh] w-[min(92vw,760px)] flex-col rounded-lg border border-[#3b475f] bg-[#141923] p-4 text-xs shadow-2xl" onClick={(e) => e.stopPropagation()}>
                   <div className="mb-3 flex items-center justify-between font-semibold text-white">
                     <span>Plot - Model ({doc.name})</span>
                     <button type="button" onClick={() => setShowPlotModal(false)}>×</button>
@@ -1712,7 +1840,13 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
                     </select>
                     <button type="button" onClick={() => { setShowPlotModal(false); void handleExecutePlot() }} className="ml-auto rounded bg-[#2563eb] px-4 py-1 font-semibold text-white">Plot / Export</button>
                   </div>
-                  <div className="min-h-0 flex-1 overflow-hidden rounded border border-[#323c52] bg-white p-2 [&>svg]:h-full [&>svg]:w-full" dangerouslySetInnerHTML={{ __html: exportDocToSvg(doc, plot.plotStyle === 'monochrome.ctb') }} />
+                  <div className="min-h-0 flex-1 overflow-hidden rounded border border-[#323c52] bg-white p-2">
+                    <img
+                      alt={`Plot preview for ${doc.name}`}
+                      className="h-full w-full object-contain"
+                      src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(exportDocToSvg(doc, plot.plotStyle === 'monochrome.ctb'))}`}
+                    />
+                  </div>
                 </div>
               </div>
             )}

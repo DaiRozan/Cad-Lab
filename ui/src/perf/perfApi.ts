@@ -95,6 +95,10 @@ export interface LodResponse {
   decisions: LodDecision[]
 }
 
+async function fetchWithTimeout(url: string, init?: RequestInit, timeoutMs = 4000): Promise<Response> {
+  return fetch(url, { ...init, signal: init?.signal ?? AbortSignal.timeout(timeoutMs) })
+}
+
 async function parseOrThrow<T>(res: Response): Promise<T> {
   if (!res.ok) {
     const body = await res.json().catch(() => null)
@@ -105,25 +109,25 @@ async function parseOrThrow<T>(res: Response): Promise<T> {
 }
 
 export const getPerfHealth = (base: string) =>
-  fetch(apiUrl('/perf/health', base)).then((r) => parseOrThrow<PerfHealth>(r))
+  fetchWithTimeout(apiUrl('/perf/health', base)).then((r) => parseOrThrow<PerfHealth>(r))
 
 export const getPerfSamples = (base: string) =>
-  fetch(apiUrl('/perf/samples', base)).then((r) => parseOrThrow<{ samples: PerfSampleItem[] }>(r))
+  fetchWithTimeout(apiUrl('/perf/samples', base)).then((r) => parseOrThrow<{ samples: PerfSampleItem[] }>(r))
 
 export const analyzePerfSample = (base: string, samplePath: string) =>
-  fetch(apiUrl('/perf/analyze-sample', base), {
+  fetchWithTimeout(apiUrl('/perf/analyze-sample', base), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ sample_path: samplePath }),
-  }).then((r) => parseOrThrow<AnalyzeResponse>(r))
+  }, 15000).then((r) => parseOrThrow<AnalyzeResponse>(r))
 
 export const analyzePerfUpload = (base: string, file: File) => {
   const form = new FormData()
   form.append('file', file)
-  return fetch(apiUrl('/perf/analyze', base), {
+  return fetchWithTimeout(apiUrl('/perf/analyze', base), {
     method: 'POST',
     body: form,
-  }).then((r) => parseOrThrow<AnalyzeResponse>(r))
+  }, 20000).then((r) => parseOrThrow<AnalyzeResponse>(r))
 }
 
 export const runTaskAwareLod = (
@@ -138,8 +142,8 @@ export const runTaskAwareLod = (
     is_visible: boolean
   }[],
 ) =>
-  fetch(apiUrl('/perf/lod', base), {
+  fetchWithTimeout(apiUrl('/perf/lod', base), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ components }),
-  }).then((r) => parseOrThrow<LodResponse>(r))
+  }, 8000).then((r) => parseOrThrow<LodResponse>(r))

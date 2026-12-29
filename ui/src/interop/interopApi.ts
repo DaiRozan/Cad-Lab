@@ -47,6 +47,10 @@ export interface FidelityReport {
   caveat: string
 }
 
+async function fetchWithTimeout(url: string, init?: RequestInit, timeoutMs = 4000): Promise<Response> {
+  return fetch(url, { ...init, signal: init?.signal ?? AbortSignal.timeout(timeoutMs) })
+}
+
 async function parseJson<T>(res: Response): Promise<T> {
   if (!res.ok) {
     const body = await res.json().catch(() => null)
@@ -57,7 +61,7 @@ async function parseJson<T>(res: Response): Promise<T> {
 }
 
 export const getRouteRecommendation = (base: string, sourceApp: string, targetApp: string, intent: WorkflowIntent) =>
-  fetch(apiUrl('/interop/route', base), {
+  fetchWithTimeout(apiUrl('/interop/route', base), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ source_app: sourceApp, target_app: targetApp, intent }),
@@ -69,15 +73,15 @@ export const getPreflight = (
   targetFormat: string,
   opts: { has_pmi: boolean; has_feature_history: boolean; has_assembly: boolean },
 ) =>
-  fetch(apiUrl('/interop/preflight', base), {
+  fetchWithTimeout(apiUrl('/interop/preflight', base), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ source_format: sourceFormat, target_format: targetFormat, ...opts }),
   }).then((r) => parseJson<PreflightResult>(r))
 
 export const compareInteropSamples = (base: string, sourcePath: string, convertedPath: string) =>
-  fetch(apiUrl('/interop/compare-samples', base), {
+  fetchWithTimeout(apiUrl('/interop/compare-samples', base), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ source_path: sourcePath, converted_path: convertedPath }),
-  }).then((r) => parseJson<{ fidelity: FidelityReport }>(r))
+  }, 10000).then((r) => parseJson<{ fidelity: FidelityReport }>(r))

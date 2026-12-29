@@ -9,6 +9,7 @@ import {
   MathUtils,
   Matrix4,
   Vector3,
+  WebGLRenderer,
   type BufferGeometry,
   type LineSegments,
   type Object3D,
@@ -304,8 +305,6 @@ function webgl2(): boolean {
 }
 
 function initialBackend(): RenderBackend {
-  const hasWebGpu = typeof navigator !== 'undefined' && 'gpu' in navigator && Boolean((navigator as { gpu?: unknown }).gpu)
-  if (hasWebGpu) return 'webgpu'
   return webgl2() ? 'webgl2' : 'unavailable'
 }
 
@@ -377,8 +376,8 @@ export default function Viewer3D({ subject, hasStl, twin, sheet, report, request
   const [view, setView] = useState<View>('model')
   const [renderFailed, setRenderFailed] = useState(false)
   // active rendering backend: tries WebGPU first, falls back cleanly to WebGL 2
-  const [renderBackend, setRenderBackend] = useState<RenderBackend>(() => initialBackend())
-  const [glError, setGlError] = useState<string | null>(() => (initialBackend() !== 'unavailable' ? null : 'this browser supports neither WebGPU nor WebGL 2'))
+  const [renderBackend] = useState<RenderBackend>(() => initialBackend())
+  const [glError, setGlError] = useState<string | null>(() => (initialBackend() !== 'unavailable' ? null : 'this browser does not support WebGL 2'))
   const [look, setLook] = useState<{ dir: Vector3 | null; n: number }>({ dir: null, n: 0 })
   const canRender = Boolean(subject?.pngUrl) && !renderFailed
   // a new subject opens on its mesh, or on its render when it has no mesh
@@ -481,29 +480,18 @@ export default function Viewer3D({ subject, hasStl, twin, sheet, report, request
               frameloop="demand"
               dpr={[1, 2]}
               camera={{ position: HOME.toArray(), up: [0, 0, 1], fov: 35, near: 1, far: 20000 }}
-              gl={async (defaultProps) => {
+              gl={(defaultProps) => {
                 const canvas = defaultProps.canvas as HTMLCanvasElement
-                const hasWebGpu = typeof navigator !== 'undefined' && 'gpu' in navigator && Boolean((navigator as { gpu?: unknown }).gpu)
-                if (hasWebGpu) {
-                  try {
-                    const gpuMod = (await import('three/webgpu')) as unknown as {
-                      WebGPURenderer: new (opts: { canvas: HTMLCanvasElement; antialias: boolean }) => {
-                        init: () => Promise<unknown>
-                        domElement: HTMLCanvasElement
-                      }
-                    }
-                    const gpuRenderer = new gpuMod.WebGPURenderer({ canvas, antialias: true })
-                    await gpuRenderer.init()
-                    setRenderBackend('webgpu')
-                    return gpuRenderer as never
-                  } catch {
-                    // fall back cleanly to WebGL 2 if WebGPU adapter/device init fails
-                  }
-                }
-                const { WebGLRenderer } = await import('three')
-                const glRenderer = new WebGLRenderer({ canvas, antialias: true })
-                setRenderBackend('webgl2')
-                return glRenderer as never
+                const renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' })
+                canvas.addEventListener(
+                  'webglcontextlost',
+                  (e) => {
+                    e.preventDefault()
+                    setGlError('WebGL context was lost')
+                  },
+                  { once: true },
+                )
+                return renderer
               }}
             >
               {/* three's lights are physical (divided by pi): these put the faces between #9ca4aa and #d5d9dd */}

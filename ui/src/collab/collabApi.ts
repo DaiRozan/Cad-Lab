@@ -79,6 +79,10 @@ export interface SemanticDiffResult {
   output_changed: boolean
 }
 
+async function fetchWithTimeout(url: string, init?: RequestInit, timeoutMs = 4000): Promise<Response> {
+  return fetch(url, { ...init, signal: init?.signal ?? AbortSignal.timeout(timeoutMs) })
+}
+
 async function parseJson<T>(res: Response): Promise<T> {
   if (!res.ok) {
     const body = await res.json().catch(() => null)
@@ -89,46 +93,46 @@ async function parseJson<T>(res: Response): Promise<T> {
 }
 
 export const listProjects = (base: string) =>
-  fetch(apiUrl('/collab/projects', base)).then((r) => parseJson<{ projects: CollabProject[] }>(r))
+  fetchWithTimeout(apiUrl('/collab/projects', base)).then((r) => parseJson<{ projects: CollabProject[] }>(r))
 
 export const createProject = (base: string, name: string, author = 'niss', description = '') =>
-  fetch(apiUrl('/collab/projects', base), {
+  fetchWithTimeout(apiUrl('/collab/projects', base), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name, author, description }),
   }).then((r) => parseJson<CollabProject>(r))
 
 export const listBranches = (base: string, projectId: string) =>
-  fetch(apiUrl(`/collab/projects/${encodeURIComponent(projectId)}/branches`, base)).then((r) =>
+  fetchWithTimeout(apiUrl(`/collab/projects/${encodeURIComponent(projectId)}/branches`, base)).then((r) =>
     parseJson<{ branches: CollabBranch[] }>(r),
   )
 
 export const createBranch = (base: string, projectId: string, name: string, fromBranch = 'main', author = 'niss') =>
-  fetch(apiUrl(`/collab/projects/${encodeURIComponent(projectId)}/branches`, base), {
+  fetchWithTimeout(apiUrl(`/collab/projects/${encodeURIComponent(projectId)}/branches`, base), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name, from_branch: fromBranch, author }),
   }).then((r) => parseJson<CollabBranch>(r))
 
 export const listRevisions = (base: string, projectId: string) =>
-  fetch(apiUrl(`/collab/projects/${encodeURIComponent(projectId)}/revisions`, base)).then((r) =>
+  fetchWithTimeout(apiUrl(`/collab/projects/${encodeURIComponent(projectId)}/revisions`, base)).then((r) =>
     parseJson<{ revisions: CollabRevision[] }>(r),
   )
 
 export const listVersions = (base: string, projectId: string) =>
-  fetch(apiUrl(`/collab/projects/${encodeURIComponent(projectId)}/versions`, base)).then((r) =>
+  fetchWithTimeout(apiUrl(`/collab/projects/${encodeURIComponent(projectId)}/versions`, base)).then((r) =>
     parseJson<{ versions: CollabVersion[] }>(r),
   )
 
 export const createVersion = (base: string, projectId: string, name: string, revisionId: string, author = 'niss') =>
-  fetch(apiUrl(`/collab/projects/${encodeURIComponent(projectId)}/versions`, base), {
+  fetchWithTimeout(apiUrl(`/collab/projects/${encodeURIComponent(projectId)}/versions`, base), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name, revision_id: revisionId, author }),
   }).then((r) => parseJson<CollabVersion>(r))
 
 export const listComments = (base: string, projectId: string) =>
-  fetch(apiUrl(`/collab/projects/${encodeURIComponent(projectId)}/comments`, base)).then((r) =>
+  fetchWithTimeout(apiUrl(`/collab/projects/${encodeURIComponent(projectId)}/comments`, base)).then((r) =>
     parseJson<{ comments: CollabComment[] }>(r),
   )
 
@@ -138,25 +142,25 @@ export const addComment = (
   body: string,
   opts: { author?: string; revision_id?: string; layer?: string; target_ref?: string } = {},
 ) =>
-  fetch(apiUrl(`/collab/projects/${encodeURIComponent(projectId)}/comments`, base), {
+  fetchWithTimeout(apiUrl(`/collab/projects/${encodeURIComponent(projectId)}/comments`, base), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ body, ...opts }),
   }).then((r) => parseJson<CollabComment>(r))
 
 export const resolveComment = (base: string, commentId: string, resolvedBy = 'niss') =>
-  fetch(apiUrl(`/collab/comments/${encodeURIComponent(commentId)}`, base), {
+  fetchWithTimeout(apiUrl(`/collab/comments/${encodeURIComponent(commentId)}`, base), {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ resolved_by: resolvedBy, status: 'resolved' }),
   }).then((r) => parseJson<CollabComment>(r))
 
 export const listLocks = (base: string, projectId: string) =>
-  fetch(apiUrl(`/collab/projects/${encodeURIComponent(projectId)}/locks`, base)).then((r) =>
+  fetchWithTimeout(apiUrl(`/collab/projects/${encodeURIComponent(projectId)}/locks`, base)).then((r) =>
     parseJson<{ locks: CollabLock[] }>(r),
   )
 
 export const diffRevisions = (base: string, revA: string, revB: string) =>
-  fetch(apiUrl(`/collab/diff?rev_a=${encodeURIComponent(revA)}&rev_b=${encodeURIComponent(revB)}`, base)).then((r) =>
+  fetchWithTimeout(apiUrl(`/collab/diff?rev_a=${encodeURIComponent(revA)}&rev_b=${encodeURIComponent(revB)}`, base)).then((r) =>
     parseJson<SemanticDiffResult>(r),
   )

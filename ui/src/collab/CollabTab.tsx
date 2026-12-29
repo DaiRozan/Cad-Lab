@@ -158,8 +158,27 @@ export default function CollabTab({ apiBase = DEFAULT_COLLAB_API_BASE }: Props) 
       </header>
 
       {error && (
-        <div role="alert" className="rounded-[4px] border border-error/40 bg-error/10 p-3 text-[0.8125rem] text-error">
-          {error}
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-error/40 bg-error/10 p-3 text-[0.8125rem] text-error">
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => void refreshProjects()}
+            className="rounded-[4px] border border-error/40 bg-surface px-2.5 py-1 text-[0.75rem] font-medium text-ink hover:bg-panel"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      {!error && projects.length === 0 && (
+        <div className="rounded-[4px] border border-divider bg-surface p-4 text-[0.8125rem] text-secondary">
+          No collaboration projects yet. Create one above to start tracking branches, immutable revisions, and review layers.
+        </div>
+      )}
+
+      {error && projects.length === 0 && (
+        <div className="rounded-[4px] border border-divider bg-surface p-4 text-[0.8125rem] text-secondary">
+          The local CAD Collaboration backend (<code className="font-mono text-ink">{base}</code>) is currently offline. Start the FastAPI server (<code className="font-mono text-ink">uvicorn api.main:app --port 8080</code>) and click <strong>Retry</strong> to manage projects, branches, and SHA-256 bundles.
         </div>
       )}
 
