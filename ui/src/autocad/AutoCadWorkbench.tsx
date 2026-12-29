@@ -11,12 +11,14 @@ import { COMMAND_ALIASES, COMMAND_HELP, parseCoordInput } from './commands'
 import { constraintAnchorPoint, solveSketchConstraints, type SolveReport } from './constraintSolver'
 import { applyGuidedCopyWithBreak, computeGuidedPlacement, extractGuideForSources, type GuidedPlacement } from './copyGuided'
 import { getPlotTable, listPlotTables } from './ctb'
+import { computeDrawingDiff, createSnapshot, pushSnapshotRing, type DrawingDiffReport, type DrawingSnapshot } from './drawingDiff'
 import { buildBomSchedule, type BomRow } from './dynamicBlocks'
 import { exportDocToDxf, exportDocToSvg, importDxfFull } from './dxfIO'
 import { buildHatchSvgPath, createHatchAtPoint } from './hatchEngine'
 import { formatSavedTime, loadAutosaveDesktop, loadAutosaveSync, saveAutosave } from './localPersistence'
 import MouseGestures, { DEFAULT_GESTURES, GESTURE_DEAD_ZONE_PX, resolveGestureIndex } from './MouseGestures'
 import { BomScheduleDialog, ConstraintsDrawer, MacroConsoleDialog, XrefManagerDialog } from './P3Panels'
+import { ActivityDiffDialog, ImageTracerDialog } from './V71Panels'
 import { buildBatchPublishHtml, computeViewportWorldBox, getSheetMeta } from './paperSpace'
 import PaperSpaceView from './PaperSpaceView'
 import { parsePatText, type CompiledPat } from './patParser'
@@ -66,6 +68,7 @@ import {
   type CadTool,
   type DraftingSettings,
   type PlotSettings,
+  type RasterUnderlay,
   type RibbonTab,
   type SketchConstraint,
   type SketchConstraintType,
@@ -182,6 +185,10 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
   const [showMacroDlg, setShowMacroDlg] = useState(false)
   const [showXrefDlg, setShowXrefDlg] = useState(false)
   const [showBomDlg, setShowBomDlg] = useState(false)
+  const [showTracerDlg, setShowTracerDlg] = useState(false)
+  const [showDiffDlg, setShowDiffDlg] = useState(false)
+  const [snapshotsByDoc, setSnapshotsByDoc] = useState<Record<string, DrawingSnapshot[]>>({})
+  const [diffOverlay, setDiffOverlay] = useState<{ docId: string; report: DrawingDiffReport } | null>(null)
   const [lastSolveState, setLastSolveState] = useState<{ docId: string; report: SolveReport } | null>(null)
   const [gesturesEnabled, setGesturesEnabled] = useState(true)
   const [gestureWheel, setGestureWheel] = useState<{ ox: number; oy: number; cx: number; cy: number } | null>(null)
@@ -670,7 +677,7 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
       if (e.key === 'Escape') {
         if (quadTimerRef.current) window.clearTimeout(quadTimerRef.current)
         setQuadTarget(null)
-        setTool('select'); setDraftPoints([]); setActiveBlock(null); setInlineEdit(null); setShowPlotModal(false); setShowMacroDlg(false); setShowXrefDlg(false); setShowBomDlg(false); setShowConstraintsDlg(false); setMarquee(null); setPairPick(null); setTrimTrail([]); setShowOsnapPop(false); setShowHistPop(false); setGuidedState(null); setGuidedPreview(null); setGestureWheel(null); rightGestureRef.current = null
+        setTool('select'); setDraftPoints([]); setActiveBlock(null); setInlineEdit(null); setShowPlotModal(false); setShowMacroDlg(false); setShowXrefDlg(false); setShowBomDlg(false); setShowConstraintsDlg(false); setShowTracerDlg(false); setShowDiffDlg(false); setMarquee(null); setPairPick(null); setTrimTrail([]); setShowOsnapPop(false); setShowHistPop(false); setGuidedState(null); setGuidedPreview(null); setGestureWheel(null); rightGestureRef.current = null
         return
       }
       if (typing) {
@@ -1206,6 +1213,78 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
 
   const bomRows = useMemo(() => buildBomSchedule(doc), [doc])
 
+  const docSnapshots = snapshotsByDoc[doc.id] ?? []
+  const activeDiff = diffOverlay && diffOverlay.docId === doc.id ? diffOverlay.report : null
+
+  const handleSaveSnapshot = useCallback(
+    (label?: string) => {
+      const snap = createSnapshot(doc, label)
+      setSnapshotsByDoc((prev) => ({ ...prev, [doc.id]: pushSnapshotRing(prev[doc.id] ?? [], snap) }))
+      pushLog(`SNAPSHOT saved: "${snap.label}" (${snap.entityCount} entities).`)
+    },
+    [doc, pushLog],
+  )
+
+  const handleCompareEntities = useCallback(
+    (baseEntities: CadEntity[], baseLabel: string) => {
+      const report = computeDrawingDiff(baseEntities, doc.entities, { baseLabel, targetLabel: doc.name })
+      setDiffOverlay({ docId: doc.id, report })
+      pushLog(report.summary)
+    },
+    [doc.id, doc.entities, doc.name, pushLog],
+  )
+
+  const handleCompareFile = useCallback(
+    (name: string, content: string) => {
+      try {
+        let ents: CadEntity[] = []
+        if (name.toLowerCase().endsWith('.dxf')) {
+          ents = importDxfFull(content, doc.layers).entities
+        } else {
+          const parsed = JSON.parse(content) as { entities?: CadEntity[] }
+          if (Array.isArray(parsed.entities)) ents = parsed.entities
+        }
+        handleCompareEntities(ents, name)
+      } catch (err) {
+        pushLog(`DIFF file parse failed: ${err instanceof Error ? err.message : 'invalid file'}`)
+      }
+    },
+    [doc.layers, handleCompareEntities, pushLog],
+  )
+
+  const handleRestoreSnapshot = useCallback(
+    (snap: DrawingSnapshot) => {
+      commitEntities(
+        snap.entities.map((e) => ({
+          ...e,
+          points: e.points ? e.points.map((p) => ({ ...p })) : undefined,
+          attribs: e.attribs ? { ...e.attribs } : undefined,
+        })),
+        `RESTORE snapshot "${snap.label}" (${snap.entityCount} entities).`,
+      )
+      setDiffOverlay(null)
+      setTimeout(handleZoomExtents, 40)
+    },
+    [commitEntities, handleZoomExtents],
+  )
+
+  const handleInsertTraced = useCallback(
+    (tracedEntities: CadEntity[], underlay: RasterUnderlay | null, summary: string) => {
+      updateDoc((d) => {
+        const hasTraced = d.layers.some((l) => l.id === 'traced')
+        const layers = hasTraced
+          ? d.layers
+          : [...d.layers, { id: 'traced', name: 'TRACED', color: '#22d3ee', visible: true, frozen: false, locked: false, linetype: 'Continuous' as const, lineweight: 0.35 }]
+        const nextRasters = underlay ? [...(d.rasters ?? []), underlay] : d.rasters
+        return commitEntityTransaction({ ...d, layers, rasters: nextRasters }, [...d.entities, ...tracedEntities], 'Image Trace').doc
+      })
+      setShowTracerDlg(false)
+      pushLog(summary)
+      setTimeout(handleZoomExtents, 50)
+    },
+    [updateDoc, pushLog, handleZoomExtents],
+  )
+
   const handleInsertBomTable = useCallback(
     (rows: BomRow[]) => {
       if (!rows.length) return
@@ -1330,6 +1409,8 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
       else if (found.cmd === 'macro_console') setShowMacroDlg(true)
       else if (found.cmd === 'xref_manager') setShowXrefDlg(true)
       else if (found.cmd === 'bom_dialog') setShowBomDlg(true)
+      else if (found.cmd === 'image_tracer') setShowTracerDlg(true)
+      else if (found.cmd === 'activity_diff') setShowDiffDlg(true)
       else if (found.cmd === 'attrib_dialog') {
         const selBlk = doc.entities.find((e) => selectedIds.has(e.id) && e.type === 'block')
         if (selBlk) pushLog(`ATTRIB: edit tags for ${selBlk.blockName ?? 'block'} in Right Dock → Block / Attributes.`)
@@ -1851,7 +1932,7 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
         {ribbonTab === 'Insert' && (
           <>
             {ribbonPanel('Blocks', <>{ribbonLargeBtn('Insert', 'insert', () => setShowInsertDlg(true), true, 'Insert Block')}{ribbonLargeBtn('Design Ctr', 'design_center', () => setShowDesignCenter(true))}{ribbonLargeBtn('Palettes', 'palettes', () => setShowLeftPalette(true))}{ribbonLargeBtn('BOM', 'table', () => setShowBomDlg(true), false, 'BOM / Block Schedule (BOM)')}</>)}
-            {ribbonPanel('References', <>{ribbonLargeBtn('XREF', 'design_center', () => setShowXrefDlg(true), doc.xrefs.length > 0, 'External Reference Underlays (XREF)')}{ribbonLargeBtn('Open', 'open', () => void handleOpenFile(), false, 'Open DXF / JSON')}{ribbonLargeBtn('New', 'new', handleNewDoc)}</>)}
+            {ribbonPanel('References', <>{ribbonLargeBtn('XREF', 'design_center', () => setShowXrefDlg(true), doc.xrefs.length > 0, 'External Reference Underlays (XREF)')}{ribbonLargeBtn('Trace', 'rect', () => setShowTracerDlg(true), Boolean(doc.rasters?.length), 'Image Tracer: PNG/JPG → vector walls (TRACE)')}{ribbonLargeBtn('Open', 'open', () => void handleOpenFile(), false, 'Open DXF / JSON')}{ribbonLargeBtn('New', 'new', handleNewDoc)}</>)}
             {ribbonPanel('Templates', <>{ribbonLargeBtn("30'×20'", 'template', () => handleLoadTemplate('30x20'), false, "30'×20' 2BHK Plan")}{ribbonLargeBtn("36'×24'", 'template', () => handleLoadTemplate('36x24'), false, "36'×24' 3BHK Plan")}{ribbonLargeBtn('15×10m', 'template', () => handleLoadTemplate('15x10m'), false, '15×10m Metric 3BHK')}</>, true)}
           </>
         )}
@@ -1913,8 +1994,8 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
 
         {ribbonTab === 'Manage' && (
           <>
-            {ribbonPanel('History', <>{ribbonLargeBtn('Undo', 'undo', handleUndo)}{ribbonLargeBtn('Redo', 'redo', handleRedo)}</>)}
-            {ribbonPanel('Automation & Refs', <>{ribbonLargeBtn('Macro', 'ai', () => setShowMacroDlg(true), true, 'JS Macro & AutoLISP-lite Console (MACRO)')}{ribbonLargeBtn('XREF', 'design_center', () => setShowXrefDlg(true), doc.xrefs.length > 0, 'External Reference Manager (XREF)')}{ribbonLargeBtn('BOM', 'table', () => setShowBomDlg(true), false, 'BOM / Block Schedule (BOM)')}</>)}
+            {ribbonPanel('History', <>{ribbonLargeBtn('Undo', 'undo', handleUndo)}{ribbonLargeBtn('Redo', 'redo', handleRedo)}{ribbonLargeBtn('Diff', 'check', () => setShowDiffDlg(true), Boolean(activeDiff), 'Activity Insights & Visual DXF Diff (DIFF)')}</>)}
+            {ribbonPanel('Automation & Refs', <>{ribbonLargeBtn('Macro', 'ai', () => setShowMacroDlg(true), true, 'JS Macro & AutoLISP-lite Console (MACRO)')}{ribbonLargeBtn('XREF', 'design_center', () => setShowXrefDlg(true), doc.xrefs.length > 0, 'External Reference Manager (XREF)')}{ribbonLargeBtn('Trace', 'rect', () => setShowTracerDlg(true), Boolean(doc.rasters?.length), 'Image Tracer (TRACE)')}{ribbonLargeBtn('BOM', 'table', () => setShowBomDlg(true), false, 'BOM / Block Schedule (BOM)')}</>)}
             {ribbonPanel('Standards', <>{ribbonLargeBtn('DimStyle', 'dimstyle', () => setShowDimStyleDlg(true))}{ribbonLargeBtn('Hatch', 'hatch', () => setShowHatchDlg(true))}{ribbonLargeBtn('AI Keys', 'ai', () => setShowAiModal(true))}</>)}
             {ribbonPanel('Performance', <>{ribbonLargeBtn('Audit', 'check', () => handleUtility('check'))}{onOpenExternalTab && ribbonLargeBtn('Profiler', 'perf', () => onOpenExternalTab('perf'))}</>, true)}
           </>
@@ -1936,7 +2017,7 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
 
         {ribbonTab === 'Collaborate' && (
           <>
-            {ribbonPanel('Local Revisions', <>{ribbonLargeBtn('Snapshot', 'save', () => void handleSaveFile(false))}{ribbonLargeBtn('Share DXF', 'dxf', () => void handleExportDxf())}</>)}
+            {ribbonPanel('Local Revisions', <>{ribbonLargeBtn('Snapshot', 'save', () => handleSaveSnapshot(), false, 'Save Revision Snapshot')}{ribbonLargeBtn('Diff', 'check', () => setShowDiffDlg(true), Boolean(activeDiff), 'Visual DXF / Revision Diff (DIFF)')}{ribbonLargeBtn('Share DXF', 'dxf', () => void handleExportDxf())}</>)}
             {ribbonPanel('Team Hub', <>{onOpenExternalTab && ribbonLargeBtn('Collab Hub', 'collab', () => onOpenExternalTab('collab'), true)}</>, true)}
           </>
         )}
@@ -2021,7 +2102,18 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
             </div>
             )}
 
-            {doc.layout === 'Model' && doc.entities.length === 0 && doc.visualStyle === '2D Wireframe' && !['trim', 'fillet', 'chamfer', 'offset', 'array'].includes(tool) && (
+            {doc.layout === 'Model' && activeDiff && (
+              <div className="absolute top-2.5 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full border border-[#334155] bg-[#0e1420]/95 px-3 py-1 text-[10px] shadow-xl backdrop-blur">
+                <span className="font-semibold text-white">DIFF vs {activeDiff.baseLabel}</span>
+                <span className="num font-bold text-[#4ade80]">+{activeDiff.added.length}</span>
+                <span className="num font-bold text-[#f87171]">−{activeDiff.removed.length}</span>
+                <span className="num font-bold text-[#fbbf24]">~{activeDiff.moved.length}</span>
+                <button type="button" onClick={() => setShowDiffDlg(true)} className="rounded bg-[#1e293b] px-2 py-0.5 text-[#93c5fd] hover:bg-[#334155]">Details</button>
+                <button type="button" onClick={() => setDiffOverlay(null)} className="rounded px-1 text-[#fca5a5] hover:bg-[#7f1d1d]" title="Clear diff overlay">×</button>
+              </div>
+            )}
+
+            {doc.layout === 'Model' && !activeDiff && doc.entities.length === 0 && doc.visualStyle === '2D Wireframe' && !['trim', 'fillet', 'chamfer', 'offset', 'array'].includes(tool) && (
               <div className="absolute top-2.5 left-1/2 z-10 flex max-w-[calc(100%-210px)] -translate-x-1/2 flex-wrap items-center justify-center gap-1.5 rounded-full border border-[#2d374c] bg-[#0e1420]/90 px-3 py-1 text-[10px] text-[#cbd5e1] shadow-lg">
                 <span className="whitespace-nowrap">Blank canvas ready:</span>
                 <button type="button" onClick={() => { setTool('line'); setLastTool('line'); setDraftPoints([]); pushLog('Command: LINE — click points (type length + Enter, Esc/Right-click to stop).') }} className="rounded bg-[#1d4ed8] px-2 py-0.5 text-white hover:bg-[#2563eb]">Line</button>
@@ -2209,6 +2301,21 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
                     </g>
                   )}
 
+                  {(doc.rasters ?? []).filter((r) => r.visible).map((r) => (
+                    <image
+                      key={r.id}
+                      href={r.dataUrl}
+                      x={r.x}
+                      y={-(r.y + r.h)}
+                      width={r.w}
+                      height={r.h}
+                      transform="scale(1, -1)"
+                      opacity={r.opacity}
+                      preserveAspectRatio="none"
+                      pointerEvents="none"
+                    />
+                  ))}
+
                   {doc.xrefs.filter((xr) => xr.visible && xr.entities?.length).map((xr) => (
                     <g key={xr.id} opacity={xr.opacity} pointerEvents="none">
                       {(xr.entities ?? []).map((e) => {
@@ -2359,6 +2466,34 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
                     }
                     return null
                   })}
+
+                  {activeDiff && (
+                    <g pointerEvents="none">
+                      {[...activeDiff.removed.map((d) => ({ key: d.key, ent: d.before, color: '#ef4444', dash: '0.45 0.25' })), ...activeDiff.added.map((d) => ({ key: d.key, ent: d.after, color: '#22c55e', dash: undefined })), ...activeDiff.moved.map((d) => ({ key: d.key, ent: d.after, color: '#f59e0b', dash: undefined }))].map(({ key, ent, color, dash }) => {
+                        if (!ent) return null
+                        if (ent.type === 'line') return <line key={`df_${key}`} x1={ent.x} y1={ent.y} x2={ent.x2} y2={ent.y2} stroke={color} strokeWidth={0.28} strokeOpacity={0.78} strokeDasharray={dash} />
+                        if (ent.type === 'rect') return <rect key={`df_${key}`} x={ent.x} y={ent.y} width={ent.w} height={ent.h} fill={color} fillOpacity={0.1} stroke={color} strokeWidth={0.26} strokeOpacity={0.82} strokeDasharray={dash} />
+                        if (ent.type === 'circle' || ent.type === 'arc') return <circle key={`df_${key}`} cx={ent.x} cy={ent.y} r={ent.r} fill="none" stroke={color} strokeWidth={0.26} strokeOpacity={0.82} strokeDasharray={dash} />
+                        if (ent.type === 'ellipse') return <ellipse key={`df_${key}`} cx={ent.x} cy={ent.y} rx={ent.rx} ry={ent.ry} fill="none" stroke={color} strokeWidth={0.26} strokeOpacity={0.82} strokeDasharray={dash} />
+                        if ((ent.type === 'polyline' || ent.type === 'polygon' || ent.type === 'spline') && ent.points?.length) {
+                          const dStr = ent.points.map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ') + (ent.closed ? ' Z' : '')
+                          return <path key={`df_${key}`} d={dStr} fill="none" stroke={color} strokeWidth={0.26} strokeOpacity={0.82} strokeDasharray={dash} />
+                        }
+                        if (ent.type === 'block') return <circle key={`df_${key}`} cx={ent.x ?? 0} cy={ent.y ?? 0} r={1.2} fill={color} fillOpacity={0.18} stroke={color} strokeWidth={0.22} strokeDasharray={dash} />
+                        if (ent.type === 'text') return <circle key={`df_${key}`} cx={ent.x ?? 0} cy={ent.y ?? 0} r={0.6} fill={color} fillOpacity={0.25} stroke={color} strokeWidth={0.18} strokeDasharray={dash} />
+                        return null
+                      })}
+                      {activeDiff.moved.map((m) =>
+                        m.fromCenter && m.toCenter && (m.deltaDist ?? 0) > 0.05 ? (
+                          <g key={`dfa_${m.key}`}>
+                            <line x1={m.fromCenter.x} y1={m.fromCenter.y} x2={m.toCenter.x} y2={m.toCenter.y} stroke="#fbbf24" strokeWidth={0.16} strokeDasharray="0.35 0.2" />
+                            <circle cx={m.fromCenter.x} cy={m.fromCenter.y} r={0.28} fill="none" stroke="#ef4444" strokeWidth={0.12} />
+                            <circle cx={m.toCenter.x} cy={m.toCenter.y} r={0.32} fill="#fbbf24" />
+                          </g>
+                        ) : null,
+                      )}
+                    </g>
+                  )}
 
                   {activeSolve && (doc.constraints?.length ?? 0) > 0 && (
                     <g pointerEvents="none">
@@ -2809,6 +2944,36 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
                 rows={bomRows}
                 onInsertTable={handleInsertBomTable}
                 onClose={() => setShowBomDlg(false)}
+              />
+            )}
+
+            {showTracerDlg && (
+              <ImageTracerDialog
+                units={doc.units}
+                onInsertVectors={handleInsertTraced}
+                onInsertUnderlayOnly={(u) => {
+                  updateDoc((d) => ({ ...d, dirty: true, rasters: [...(d.rasters ?? []), u] }))
+                  setShowTracerDlg(false)
+                  pushLog(`RASTER underlay attached "${u.name}" (${u.w.toFixed(1)}×${u.h.toFixed(1)} ${doc.units}).`)
+                  setTimeout(handleZoomExtents, 50)
+                }}
+                onClose={() => setShowTracerDlg(false)}
+              />
+            )}
+
+            {showDiffDlg && (
+              <ActivityDiffDialog
+                doc={doc}
+                docs={docs}
+                snapshots={docSnapshots}
+                diffReport={activeDiff}
+                onSaveSnapshot={handleSaveSnapshot}
+                onCompareSnapshot={(s) => handleCompareEntities(s.entities, s.label)}
+                onCompareDoc={(od) => handleCompareEntities(od.entities, od.name)}
+                onCompareFile={handleCompareFile}
+                onRestoreSnapshot={handleRestoreSnapshot}
+                onClearDiff={() => setDiffOverlay(null)}
+                onClose={() => setShowDiffDlg(false)}
               />
             )}
           </div>

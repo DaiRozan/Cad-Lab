@@ -6,12 +6,12 @@
 
 Blank-canvas 2D/3D drafting with AutoCAD-style workflow, Dynamic Input HUD, live 2D + 3D split viewports, Hatch & Gradient, Dimension Style Manager, DXF R2000 import/export, and AI-assisted parametric design — by **Nissh Maurya (`Niss54`)**.
 
-[![Version](https://img.shields.io/badge/version-7.0.0-2563eb)](https://github.com/Niss54/Cad-Lab/releases/latest)
+[![Version](https://img.shields.io/badge/version-7.1.0-2563eb)](https://github.com/Niss54/Cad-Lab/releases/latest)
 [![Live Web App](https://img.shields.io/badge/web-cad--lab--gamma.vercel.app-0ea5e9)](https://cad-lab-gamma.vercel.app)
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64%20%7C%20Web-1f2937)](#install)
 [![License](https://img.shields.io/badge/license-MIT-4ade80)](LICENSE)
 
-[Live Web App](https://cad-lab-gamma.vercel.app) · [Download Windows `.exe` (v7.0.0)](https://github.com/Niss54/Cad-Lab/releases/latest) · [Install](#install) · [Screenshots](#screenshots) · [Features](#features) · [Commands & Shortcuts](#commands--shortcuts) · [Honest Limits](#honest-limits)
+[Live Web App](https://cad-lab-gamma.vercel.app) · [Download Windows `.exe` (v7.1.0)](https://github.com/Niss54/Cad-Lab/releases/latest) · [Install](#install) · [Screenshots](#screenshots) · [Features](#features) · [Commands & Shortcuts](#commands--shortcuts) · [Honest Limits](#honest-limits)
 
 </div>
 
@@ -118,6 +118,7 @@ uvicorn api.app:app --host 127.0.0.1 --port 8080
   - **Full DXF R2000 Round-Trip & Pick-Point Hatch Engine:** `bulge` (group `42`), real `BLOCK`/`INSERT`/`ATTRIB`, `HATCH`, `ELLIPSE`, `SPLINE`, `ARC`, `DIMENSION`; `.pat` compiler (`IMPORTPAT`) + closed-loop island hatching with exact **Area, Centroid, `Ixx`/`Iyy`**.
   - **AI Drafting UX & Printing:** **`BLOCKIFY`**, **`CopyGuided`** (auto-align & break walls), **`Quad Cursor` (`Q`)**, right-drag **`Mouse Gestures` (`MG`)**, editable **`CTB/STB` pen plot styles**, **`Layout1`/`Layout2` Paper Space `MVIEW`**, **Annotative Scale**, and multi-sheet **`Publish All`**.
   - **Parametric Studio, Dynamic Blocks, Macros & XREF:** Live 2D **Constraint Solver + Minimal Unsatisfiable Core (MUC)** conflict isolation; Design Table presets, Visibility States (`Open`/`Closed`/`Double Swing`), inline `ATTRIB` tags & **BOM CSV/Table**; **sandboxed JS Macro & zero-`eval` AutoLISP-lite console**; and live faded **XREF** underlays.
+  - **Image Tracer & Visual DXF Diff (v7.1.0):** Client-side PNG/JPG/WebP floor-plan vectorization (`TRACE`: Otsu plateau-midpoint threshold + Zhang-Suen thinning + ortho-snap merging + faded raster underlay on `TRACED` layer) and **Activity Insights Visual Diff** (`DIFF` / `COMPARE`: 20-snapshot ring buffer, cross-DXF geometry matching, green=added / red dashed=removed / amber=moved arrow overlay, 1-click Restore).
 - **Clipboard & Audit:** `Ctrl+C` / `Ctrl+V` entity cloning, `Match Properties` (`MA`), `Group`, `Check` (zero-length/duplicate/lock audit), `List`, `ID Point`, `Area`, `Dist`, and `AI 3BHK 36x24` prompt generator.
 
 ### Native Performance & Cad-Lab Platform Modules
@@ -143,6 +144,7 @@ Bundled inside the desktop app (when built locally) and exposed in the Web Works
 | `BLOCKIFY` / `CG` | Auto-block / CopyGuided | `QUAD` / `MG` (`GESTURES`) | Quad Cursor / Radial wheel |
 | `CONS` / `CSOLVE` / `MUC` | Parametric Solver & MUC | `MACRO` / `LISP` | Sandboxed JS / LISP-lite |
 | `XREF` / `BOM` / `ATTRIB` | Underlays / BOM Schedule | `MVIEW` / `CTB` / `PUBLISH` | Layouts / Plot styles / Sheet Set |
+| `TRACE` / `RASTER` | Image Tracer → vector walls | `DIFF` / `COMPARE` / `INSIGHTS` | Visual DXF diff overlay |
 | `OS` / `HIST` / `DIAG` | OSNAP / Delta History / R-Tree | `IMPORTPAT` (`PAT`) | Custom `.pat` hatch loader |
 | `F3` / `F8` | Toggle OSNAP / Ortho | `Ctrl+Z` / `Ctrl+Y` / `Ctrl+S` | Undo / Redo / Save |
 | `Ctrl+C` / `Ctrl+V` / `Del` | Copy / Paste / Erase | `Space` / `Esc` / Right-click | Finish or repeat / Cancel / End chain |
@@ -153,7 +155,7 @@ Bundled inside the desktop app (when built locally) and exposed in the Web Works
 
 ```text
 Cad-Lab/
-├── ui/src/autocad/         # AutoCAD-style workstation (v7.0.0, P0–P3)
+├── ui/src/autocad/         # AutoCAD-style workstation (v7.1.0, P0–P3 + Tracer/Diff)
 │   ├── AutoCadWorkbench.tsx
 │   ├── LeftToolPalettes.tsx
 │   ├── RightDockPanels.tsx

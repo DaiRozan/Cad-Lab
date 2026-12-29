@@ -623,3 +623,36 @@ Because the 5 commercial tools above are closed-source, we directly downloaded a
   - **Dynamic Blocks & BOM:** Inserted `Door`, switched `Preset` to `D3 · 1200×2100 Main` & `State` to `Double Swing` (live double-swing arcs + `MARK=D3`, `SIZE=1200×2100`, `TYPE=Teak Double`, `FIRE=60m`); `bom` showed `Door | D3 | doors | Qty 1` and `Insert Table on Canvas` placed the schedule cleanly (`final_step_182.png`).
   - **Console Errors:** **0** uncaught errors (only expected offline `127.0.0.1:8080` status / `static/twins.json` failures when Python backend is stopped).
 - **Honest Notes:** Minor UX observation — `Preset` dropdown resets to `Choose Door…` after applying (header shows `Door (D3)`). Existing Windows `.exe` installer needs `npm run dist:win` to pick up the updated `ui/dist/` bundle.
+
+
+
+---
+---
+
+# Part 7 — v7.1.0 Image Tracer & Activity Insights Visual DXF Diff Log (2026-12-29)
+
+**Status:** **v7.1.0 Complete & Verified** — `tsc --noEmit` (`PASS`), `vite build --base=./` (`PASS`), **45/45 unit & integration tests (`PASS`)**, and **Live Browser Verification (`PASS`, 0 uncaught console errors)**.
+
+## What Was Built
+1. **Offline `Image Tracer` (`ui/src/autocad/imageTracer.ts`, `V71Panels.tsx`)**
+   - Pure-TS client-side vectorization pipeline: grayscale → **plateau-midpoint Otsu auto-threshold** → invert support (dark blueprints) → **Zhang-Suen skeleton thinning** → H/V run-length wall extraction + 8-connected RDP residual contour chains → ortho-snap & collinear segment merging.
+   - Live `<canvas>` preview overlaying detected cyan vector lines atop the raster image, built-in `Load Sample Plan`, calibrated width, threshold / min-segment / ortho-snap sliders, optional **faded raster underlay**, and atomic 1-step Undo commit on dedicated **`TRACED`** layer (`TRACE` / `IMAGETRACE` / `RASTER`).
+   - Slim autosave guard in `localPersistence.ts` drops raster `dataUrl`s `>= 120 KB` from `localStorage` to protect web quota.
+2. **Real `Activity Insights` Visual DXF Diff (`ui/src/autocad/drawingDiff.ts`, `V71Panels.tsx`)**
+   - 20-entry revision snapshot ring buffer (`Save Snapshot` / `Restore` inside 1 atomic Undo transaction).
+   - 4-phase geometric diff engine (`computeDrawingDiff`): exact ID match → cross-DXF geometry signature match (handles regenerated DXF IDs) → near-match shift detection (`fromCenter → toCenter` arrow vector) → unmatched `added` / `removed`.
+   - Compares against **saved snapshots**, **open drawing tabs**, or **external `.dxf`/`.cadlab.json` files** (`DIFF` / `COMPARE` / `ACTIVITY` / `INSIGHTS`).
+   - Live canvas overlay: **green solid = added**, **red dashed = removed**, **amber + arrow = moved/edited**, plus floating top-center **`DIFF vs <label>`** legend pill.
+   - Added `Trace` (`Insert`, `Manage`), `Snapshot` (`Collaborate`), and `Diff` (`Collaborate`, `Manage`) without adding clutter to `Home`.
+
+## Bug Found & Fixed During Testing
+- **`imageTracer.ts` `computeOtsuThreshold` plateau bug:** On sharp bimodal 2-color images (e.g. `15` and `250`), between-class variance hits a flat maximum across `15..249`. Picking the first argmax (`15`) caused strict `< threshold` to turn every foreground pixel off (and inverted mode turned the whole background white, producing 47 streak lines!). Fixed to return the **midpoint of the maximal plateau** (`Math.round((bestLo + bestHi + 1) / 2)`).
+
+## Verification Evidence
+- `npx tsc --noEmit` → **PASS** (0 errors)
+- `npx vite build --base=./` → **PASS** (`dist/assets/index-BgT1TUQk.js`, `880.50 kB`, `1.87s`)
+- `npm test` → **45/45 PASS, 0 FAIL (`1313.18 ms`)**
+- Live Browser (`http://127.0.0.1:5173/`, `1440×900`):
+  - **`TRACE`**: `Load Sample Plan` traced **`9 lines · 12ms`**, cyan vectors aligned over faded PNG underlay, `TRACED` layer added, 1-step Undo (`UNDO "Image Trace" (entities -9, remaining 0)`) & Redo (`+9`) verified.
+  - **`DIFF`**: Saved `Rev A` (9 ents), added circle + rect and deleted top wall → **`+2 Added`, `−1 Removed`, `~0 Moved / Edited`, `8 Unchanged`**, green solid + red dashed ghost overlay + `DIFF vs Rev A` pill rendered cleanly with zero overlap, **`Restore`** cleanly reverted to 9 entities & cleared overlay.
+  - **Console Errors**: **0** uncaught errors.

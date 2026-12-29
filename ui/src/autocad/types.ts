@@ -328,6 +328,18 @@ export interface XRefItem {
   loadedAt?: string
 }
 
+export interface RasterUnderlay {
+  id: string
+  name: string
+  dataUrl: string
+  x: number
+  y: number
+  w: number
+  h: number
+  opacity: number
+  visible: boolean
+}
+
 export interface CadDocument {
   id: string
   name: string
@@ -343,6 +355,7 @@ export interface CadDocument {
   layout: 'Model' | 'Layout1' | 'Layout2'
   activeSheetId: string
   xrefs: XRefItem[]
+  rasters?: RasterUnderlay[]
   constraints?: SketchConstraint[]
   customBlocks?: Record<string, CustomBlockRecord>
   plotStyleName?: string

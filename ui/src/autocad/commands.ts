@@ -140,6 +140,13 @@ export const COMMAND_ALIASES: Record<string, { action: 'tool' | 'cmd'; tool?: Ca
   bom: { action: 'cmd', cmd: 'bom_dialog', label: 'BOM' },
   schedule: { action: 'cmd', cmd: 'bom_dialog', label: 'SCHEDULE' },
   attrib: { action: 'cmd', cmd: 'attrib_dialog', label: 'ATTRIB' },
+  trace: { action: 'cmd', cmd: 'image_tracer', label: 'TRACE' },
+  imagetrace: { action: 'cmd', cmd: 'image_tracer', label: 'IMAGETRACE' },
+  raster: { action: 'cmd', cmd: 'image_tracer', label: 'RASTER' },
+  diff: { action: 'cmd', cmd: 'activity_diff', label: 'DIFF' },
+  compare: { action: 'cmd', cmd: 'activity_diff', label: 'COMPARE' },
+  activity: { action: 'cmd', cmd: 'activity_diff', label: 'ACTIVITY' },
+  insights: { action: 'cmd', cmd: 'activity_diff', label: 'INSIGHTS' },
   help: { action: 'cmd', cmd: 'help', label: 'HELP' },
 }
 
@@ -164,4 +171,4 @@ export function parseCoordInput(raw: string, lastPoint: Vec2 | null): Vec2 | nul
 }
 
 export const COMMAND_HELP =
-  'Commands: L (Line), PL (Polyline), C (Circle), A (Arc), REC (Rect), EL (Ellipse), POL (Polygon), SPL (Spline), RC (RevCloud), H (Pick-point Hatch), T (Text), DLI/DAL/DAN (Dim), LE (Leader), TB (Table), M (Move), CO (Copy), CG (CopyGuided), RO (Rotate), MI (Mirror), SC (Scale), O (Offset), F (Fillet), CHA (Chamfer), TR/PTRIM (PowerTrim, Shift=Extend), EX (Extend), AR (Array), BLOCKIFY/BFY, QUAD, GESTURES, CTB/PLOT, MVIEW, PUBLISH, CONS/CSOLVE/MUC (Parametric Solver), MACRO/LISP (Script Console), XREF, BOM/SCHEDULE, ATTRIB, E (Erase), U (Undo), REDO, ZE, CHECK, LIST, ID, DIST, AREA, OS, HIST, DIAG, SAVE, DXF, 3D, AI 3BHK 36x24.'
+  'Commands: L (Line), PL (Polyline), C (Circle), A (Arc), REC (Rect), EL (Ellipse), POL (Polygon), SPL (Spline), RC (RevCloud), H (Pick-point Hatch), T (Text), DLI/DAL/DAN (Dim), LE (Leader), TB (Table), M (Move), CO (Copy), CG (CopyGuided), RO (Rotate), MI (Mirror), SC (Scale), O (Offset), F (Fillet), CHA (Chamfer), TR/PTRIM (PowerTrim, Shift=Extend), EX (Extend), AR (Array), BLOCKIFY/BFY, QUAD, GESTURES, CTB/PLOT, MVIEW, PUBLISH, CONS/CSOLVE/MUC (Parametric Solver), MACRO/LISP, XREF, TRACE/RASTER (Image Tracer), DIFF/COMPARE/ACTIVITY (Visual DXF Diff), BOM/SCHEDULE, ATTRIB, E (Erase), U (Undo), REDO, ZE, CHECK, LIST, ID, DIST, AREA, OS, HIST, DIAG, SAVE, DXF, 3D, AI 3BHK 36x24.'
