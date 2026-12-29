@@ -336,8 +336,12 @@ function mergeAxisCollinear(segs: Seg2[], axisTol = 1.6, gapTol = 4.0): Seg2[] {
   return [...mergeList(horiz, true), ...mergeList(vert, false), ...other]
 }
 
+function nowMs(): number {
+  return Date.now()
+}
+
 export function traceBitmapToEntities(bmp: RasterBitmap, opts: TraceOptions): TraceResult {
-  const t0 = performance.now()
+  const t0 = nowMs()
   const w = bmp.width
   const h = bmp.height
   const gray = computeGrayscale(bmp)
@@ -387,7 +391,7 @@ export function traceBitmapToEntities(bmp: RasterBitmap, opts: TraceOptions): Tr
       threshold,
       rawSegments: raw.length,
       mergedLines: merged.length,
-      elapsedMs: Number((performance.now() - t0).toFixed(1)),
+      elapsedMs: Number((nowMs() - t0).toFixed(1)),
     },
   }
 }

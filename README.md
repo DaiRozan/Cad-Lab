@@ -7,11 +7,14 @@
 Blank-canvas 2D/3D drafting with AutoCAD-style workflow, Dynamic Input HUD, live 2D + 3D split viewports, Hatch & Gradient, Dimension Style Manager, DXF R2000 import/export, and AI-assisted parametric design — by **Nissh Maurya (`Niss54`)**.
 
 [![Version](https://img.shields.io/badge/version-7.1.0-2563eb)](https://github.com/Niss54/Cad-Lab/releases/latest)
+[![npm](https://img.shields.io/npm/v/cad-lab-core?color=cb3837&label=npm%20cad-lab-core)](https://www.npmjs.com/package/cad-lab-core)
+[![UI CI](https://github.com/Niss54/Cad-Lab/actions/workflows/ui-ci.yml/badge.svg)](https://github.com/Niss54/Cad-Lab/actions/workflows/ui-ci.yml)
 [![Live Web App](https://img.shields.io/badge/web-cad--lab--gamma.vercel.app-0ea5e9)](https://cad-lab-gamma.vercel.app)
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64%20%7C%20Web-1f2937)](#install)
 [![License](https://img.shields.io/badge/license-MIT-4ade80)](LICENSE)
+[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-22c55e)](CONTRIBUTING.md)
 
-[Live Web App](https://cad-lab-gamma.vercel.app) · [Download Windows `.exe` (v7.1.0)](https://github.com/Niss54/Cad-Lab/releases/latest) · [Install](#install) · [Screenshots](#screenshots) · [Features](#features) · [Commands & Shortcuts](#commands--shortcuts) · [Honest Limits](#honest-limits)
+[Live Web App](https://cad-lab-gamma.vercel.app) · [Download Windows `.exe` (v7.1.0)](https://github.com/Niss54/Cad-Lab/releases/latest) · [`npm i cad-lab-core`](https://www.npmjs.com/package/cad-lab-core) · [Contributing](CONTRIBUTING.md) · [Roadmap](ROADMAP.md) · [Install](#install) · [Features](#features) · [Honest Limits](#honest-limits)
 
 </div>
 
@@ -88,6 +91,12 @@ npm run dist:win
 pip install -r requirements-cloud.txt
 uvicorn api.app:app --host 127.0.0.1 --port 8080
 ```
+
+### Option 5: Use the Core Engine as an npm Package (`cad-lab-core`)
+```bash
+npm install cad-lab-core
+```
+Zero-dependency TypeScript package shipping the 2D R-Tree, Delta Undo/Redo, 10-mode OSNAP, PowerTrim, DXF R2000 bulge/BLOCK/HATCH IO, `.pat` island hatch + Green's moments/MOI, 2D Parametric Constraint Solver + MUC core, Image Tracer, and Visual DXF Diff.
 
 > **Live Web App:** Try Cad-Lab directly in your browser at **https://cad-lab-gamma.vercel.app** (API: `https://cad-lab-api.onrender.com`).
 
@@ -200,6 +209,17 @@ Cad-Lab/
 - **Unsigned Windows installer:** Built without a paid code-signing certificate; Windows SmartScreen may show *"More info → Run anyway"* on first launch.
 - **No desktop ACIS/Parasolid booleans yet:** The 2D Parametric Constraint Solver + MUC core is live in the desktop canvas, while 3D view extrudes 2D geometry for visualization; full commercial solid booleans are handled in the Python/OpenCascade pipeline rather than the desktop JS core.
 - **Web vs Desktop:** Google OAuth & cloud replay run on the hosted web app; the desktop `.exe` launches straight into the offline CAD workstation with zero login required.
+
+---
+
+## Contributing & Community
+
+Contributions of all sizes are welcome! Start here:
+
+- Read [CONTRIBUTING.md](CONTRIBUTING.md) for local setup, coding rules, and PR checks.
+- Browse [`good first issue`](https://github.com/Niss54/Cad-Lab/labels/good%20first%20issue) and [`help wanted`](https://github.com/Niss54/Cad-Lab/labels/help%20wanted) tickets.
+- Check the [ROADMAP.md](ROADMAP.md), [CHANGELOG.md](CHANGELOG.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), and [SECURITY.md](SECURITY.md).
+- Star or fork the repo if Cad-Lab helps your drafting or engineering workflow!
 
 ---
 

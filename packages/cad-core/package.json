@@ -1,0 +1,56 @@
+{
+  "name": "cad-lab-core",
+  "version": "7.1.0",
+  "description": "Zero-dependency TypeScript 2D CAD engine from Cad-Lab 2026: R-Tree, delta undo, 10-mode OSNAP, PowerTrim, DXF R2000 (bulge/BLOCK/HATCH), .pat island hatch + MOI, 2D parametric solver + MUC, Image Tracer & visual DXF diff.",
+  "author": "Nissh Maurya <https://github.com/Niss54>",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "cad",
+    "autocad",
+    "dxf",
+    "dxf-r2000",
+    "parametric",
+    "constraint-solver",
+    "muc",
+    "rtree",
+    "osnap",
+    "hatch",
+    "pat",
+    "image-tracer",
+    "vectorization",
+    "geometry",
+    "typescript",
+    "zero-dependencies"
+  ],
+  "homepage": "https://cad-lab-gamma.vercel.app",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Niss54/Cad-Lab.git",
+    "directory": "packages/cad-core"
+  },
+  "bugs": {
+    "url": "https://github.com/Niss54/Cad-Lab/issues"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node test-smoke.mjs",
+    "prepublishOnly": "npm run build && npm test"
+  }
+}

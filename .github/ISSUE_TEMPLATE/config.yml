@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Live Web App
+    url: https://cad-lab-gamma.vercel.app
+    about: Try Cad-Lab 2026 directly in your browser (no install required).
+  - name: Community Discussions
+    url: https://github.com/Niss54/Cad-Lab/discussions
+    about: Ask usage questions, share DXF/macro snippets, and discuss architecture.
+  - name: Security Vulnerability Report
+    url: https://github.com/Niss54/Cad-Lab/security/advisories/new
+    about: Report security issues privately instead of opening a public issue.

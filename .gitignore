@@ -44,3 +44,8 @@ desktop/node_modules/
 desktop/app/
 desktop/native/
 desktop/release/
+
+# generated npm library build outputs (single source of truth is ui/src/autocad/)
+packages/cad-core/src/
+packages/cad-core/dist/
+packages/cad-core/LICENSE

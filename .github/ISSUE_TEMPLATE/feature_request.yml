@@ -1,0 +1,40 @@
+name: Feature Request
+description: Propose a new CAD tool, command, DXF capability, or UX improvement
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Feature Area
+      options:
+        - 2D Drafting / OSNAP / Modify
+        - DXF / SVG / Plot / Paper Space
+        - Parametric Solver / MUC
+        - Image Tracer / AI Drafting
+        - Dynamic Blocks / BOM / XREF
+        - Macro / AutoLISP-lite / cad-lab-core npm
+        - Desktop (.exe) / Native (Rust/C++)
+        - Docs / Tests / Localization
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / Use Case
+      placeholder: What drafting or engineering task are you trying to solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      placeholder: Describe commands, UI placement, or API shape.
+    validations:
+      required: true
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contribution
+      options:
+        - label: I would like to work on a PR for this feature.

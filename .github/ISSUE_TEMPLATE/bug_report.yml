@@ -1,0 +1,45 @@
+name: Bug Report
+description: Report a bug in Cad-Lab 2026 (Web, Desktop .exe, or cad-lab-core)
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Where did this happen?
+      options:
+        - Web App (cad-lab-gamma.vercel.app)
+        - Desktop App (Windows .exe)
+        - npm package (cad-lab-core)
+        - Python API / Verify CI
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      placeholder: e.g. v7.1.0
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Open a new drawing
+        2. Run command ...
+        3. Click ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs Actual Behavior
+      placeholder: Describe what you expected and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Console Logs / Screenshots (optional)
+      description: Paste any errors from DevTools or Command Line.
