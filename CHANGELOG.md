@@ -2,6 +2,24 @@
 
 All notable changes to **Cad-Lab 2026** are documented here. This project follows [Semantic Versioning](https://semver.org/).
 
+## [7.3.0] — 2026-12-30
+Foundation release introducing the pure Prompt-to-2D/3D **DesignIR + 3D Kernel + AI Pipeline** base (`cad-lab-core` expanded from 22 → 25 pure modules), plus community PRs `#97` (`@ciweilanqiu`) and `#98` (`@magixx259`).
+
+### Added
+- **Pure headless 3D kernel (`ui/src/autocad/solid3d.ts`):** Zero-DOM / zero-Three.js mesh builders (`box`, `cylinder`, `cone`, `sphere`, `wedge`, ear-clipping concave/convex `extrude`, `revolve`, `sweep`), BBox3D/surface area/divergence-theorem volume/normals/manifold validation, unit conversions, `compileDocToScene3D`, and contributor registries (`registerMaterialPreset`, `registerSolidNodeBuilder`).
+- **Unified Prompt ↔ 2D ↔ 3D IR (`ui/src/autocad/designIR.ts`):** `DesignIR` schema with strict `validateDesignIR` bounds clamping, dual deterministic compilers (`compileDesignIRTo2D` / `compileDesignIRTo3D`), and `computeDesignIRMetrics`.
+- **Deterministic Prompt Engine (`ui/src/autocad/promptEngine.ts`):** Offline `classifyDesignPrompt` (`2d-plan`, `3d-solid`, `hybrid`, `ft`/`m`/`mm`, compact dimensions like `10x6x4m` / `30x20 ft`), `compilePromptToDesignIR`, and token-budgeted `summarizeDocForAi`.
+- **AI Design Pipeline Orchestrator (`ui/src/ai/designPipeline.ts`):** Immutable `runPromptDesignPipeline` (never mutates `doc.entities`) + `registerPipelinePostProcessor` hook registry for future PRs (`#59`–`#70`).
+- **Live 3D solid rendering (`CadViewport3D.tsx` + `types.ts`):** Added optional `solid3d?: Solid3DSpec` on `CadEntity` and `SolidMeshGeometry` rendering with proper GPU geometry disposal and selection highlights.
+- **DXF R2000 ezdxf round-trip fixtures (`#98`, fixes `#6`, by `@magixx259`):** Emits missing `AcDbEntity` / `AcDbPolyline` / `AcDbHatch` subclass markers, hatch seed count (`98`), and `LAYER` table handle + subclass; adds audited fixtures (`flange.dxf`, `room.dxf`, `doors.dxf`) and `auditDxf.py` (`EZDXF_PYTHON=python3 npm test`).
+- **Icon-only button accessibility (`#97`, fixes `#33`, by `@ciweilanqiu`):** Added explicit `aria-label` attributes to header, ribbon toggle, navigation bar, and status bar icon buttons in `AutoCadWorkbench.tsx`.
+- **Tests & Architecture Docs:** Added `ui/test/designBase.test.ts` (12 tests; total **88/88 passing tests**) and `docs/ARCHITECTURE_2D_3D_AI_BASE.md`.
+
+### Fixed
+- Fixed `buildExtrudedPolygonMesh` side-wall triangle winding after CAD `y → -z` reflection so extruded concave/convex polygons report exact positive manifold volume.
+- Fixed stale `handleZoomExtents` closure after `AI ...` prompt commits (passes `entitiesOverride`) so generated plans and 3D footprints auto-center immediately.
+- Fixed `detectUnits` regex (`x4 m` / `x4m` word-boundary miss) and synced active `doc.units` + `activeDimStyleId` when a prompt specifies explicit units (`m`, `mm`, `ft`).
+
 ## [7.2.0] — 2026-12-30
 Community Contributor Release! Thank you to `@Song-d-s`, `@SuNeK9`, `@Sinan2114`, `@SatyaA27`, `@4onv`, and `@chiragdhunna` for shipping 6 merged pull requests.
 

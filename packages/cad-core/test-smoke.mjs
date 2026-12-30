@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict'
 import {
   CadSpatialIndex,
+  classifyDesignPrompt,
+  compileDesignIRTo2D,
+  compileDesignIRTo3D,
+  compilePromptToDesignIR,
   computeDrawingDiff,
+  computeMeshVolume,
+  buildBoxMesh,
   createDocument,
   exportDocToDxf,
   importDxfFull,
@@ -63,5 +69,12 @@ for (let x = 5; x <= 35; x++) {
 }
 const traced = traceBitmapToEntities(bmp, { worldWidth: 10, minLenPx: 6 })
 assert.ok(traced.entities.length >= 1)
+
+// Base 2D/3D/Prompt IR smoke checks
+assert.ok(Math.abs(computeMeshVolume(buildBoxMesh(2, 3, 4)) - 24) < 1e-6)
+assert.equal(classifyDesignPrompt('3d cylinder r=2 h=8').mode, '3d-solid')
+const ir = compilePromptToDesignIR('2bhk 30x20 ft')
+assert.ok(compileDesignIRTo2D(ir).length > 5)
+assert.ok(compileDesignIRTo3D(ir).nodeCount > 5)
 
 console.log('cad-lab-core smoke test PASS')

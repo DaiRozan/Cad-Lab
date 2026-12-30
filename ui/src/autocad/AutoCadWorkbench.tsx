@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { aiEditCadElement, aiGenerateCadEntities, getPreset, isAiReady, loadAiConfig, type AiConfig } from '../ai/aiProviders'
+import { aiEditCadElement, getPreset, isAiReady, loadAiConfig, type AiConfig } from '../ai/aiProviders'
+import { runPromptDesignPipeline } from '../ai/designPipeline'
 import AiSettingsModal from '../ai/AiSettingsModal'
 import { blockArcPath, getBlockDef } from './blocks'
 import { runBlockify } from './blockify'
@@ -327,8 +328,9 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
     pushLog(res.summary)
   }, [doc, updateDoc, pushLog])
 
-  const handleZoomExtents = useCallback(() => {
-    const b = drawingBBox(doc.entities)
+  const handleZoomExtents = useCallback((entitiesOverride?: CadEntity[] | unknown) => {
+    const ents = Array.isArray(entitiesOverride) ? (entitiesOverride as CadEntity[]) : doc.entities
+    const b = drawingBBox(ents)
     const rect = svgRef.current?.getBoundingClientRect()
     const w = rect?.width ?? 760
     const h = rect?.height ?? 420
@@ -591,26 +593,34 @@ export default function AutoCadWorkbench({ onOpenExternalTab, onBackToLanding, i
       if (isAiReady(aiCfg)) {
         const preset = getPreset(aiCfg.provider)
         pushLog(`AI (${preset.name} · ${aiCfg.model}) generating: "${prompt}"…`)
-        try {
-          const { entities, summary } = await aiGenerateCadEntities(aiCfg, prompt, doc.units)
-          commitEntities(entities, `AI (${aiCfg.model}): ${summary} (${entities.length} entities).`)
-          setTimeout(handleZoomExtents, 40)
-          return
-        } catch (err) {
-          pushLog(`AI generation error: ${err instanceof Error ? err.message : 'failed'}. Falling back to local template.`)
-        }
       }
-      const txt = prompt.toLowerCase()
-      const m = txt.match(/(\d+(?:\.\d+)?)\s*(?:ft|'|m)?\s*[x×by]+\s*(\d+(?:\.\d+)?)/)
-      const bhkM = txt.match(/(\d)\s*bhk/)
-      const w = m ? Math.max(20, Math.min(90, Number(m[1]))) : 30
-      const d = m ? Math.max(16, Math.min(60, Number(m[2]))) : 20
-      const bhk = bhkM ? Math.max(1, Math.min(5, Number(bhkM[1]))) : 2
-      const generated = buildStarterFloorPlan(w, d, bhk)
-      commitEntities(generated, `Local template: ${bhk}BHK plan (${w}'-0" × ${d}'-0", ${generated.length} entities). Add "AI Key" for custom AI generation.`)
-      setTimeout(handleZoomExtents, 30)
+      const res = await runPromptDesignPipeline({ cfg: aiCfg, doc, prompt })
+      if (res.warnings.length > 0 && res.usedFallback) {
+        pushLog(res.warnings[0])
+      }
+      const targetUnits = res.designIR?.units ?? doc.units
+      const solidInfo =
+        res.mode === '3d-solid' || res.mode === 'hybrid'
+          ? ` | 3D bounds ${res.scene3d.span.x.toFixed(1)}×${res.scene3d.span.z.toFixed(1)}×${res.scene3d.span.y.toFixed(1)} ${targetUnits}, vol=${res.scene3d.totalVolume.toFixed(1)}`
+          : ''
+      const sourceTag = res.source === 'llm' ? `AI (${aiCfg.model})` : 'Local DesignIR'
+      const logMsg = `${sourceTag}: ${res.summary}${solidInfo}`
+      const label = logMsg.split(/[:—(]/)[0].trim().slice(0, 48) || 'AI Generate'
+      updateDoc((d) => {
+        const txDoc = commitEntityTransaction(d, res.proposedEntities, label).doc
+        if (targetUnits !== txDoc.units) {
+          return {
+            ...txDoc,
+            units: targetUnits,
+            activeDimStyleId: targetUnits === 'mm' ? 'metric' : targetUnits === 'm' ? 'iso25' : 'arch-ft',
+          }
+        }
+        return txDoc
+      })
+      pushLog(logMsg)
+      requestAnimationFrame(() => handleZoomExtents(res.proposedEntities))
     },
-    [aiCfg, doc.units, commitEntities, handleZoomExtents, pushLog],
+    [aiCfg, doc, updateDoc, handleZoomExtents, pushLog],
   )
 
   const handleInlineAiSubmit = useCallback(

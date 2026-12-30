@@ -1,10 +1,11 @@
 import { Edges, Grid, OrbitControls } from '@react-three/drei'
 import { Canvas, useThree } from '@react-three/fiber'
 import { Component, useEffect, useMemo, type ReactNode } from 'react'
-import { Color } from 'three'
+import { BufferAttribute, BufferGeometry, Color } from 'three'
 import { getBlockDef } from './blocks'
 import { drawingBBox, resolveColor } from './geometry'
-import type { CadDocument, VisualStyle } from './types'
+import { buildSolid3DMesh, getBaseMaterialParams, resolveDefaultEntityHeight } from './solid3d'
+import type { CadDocument, Solid3DSpec, VisualStyle } from './types'
 
 interface Props {
   doc: CadDocument
@@ -28,12 +29,26 @@ class SceneBoundary extends Component<{ children: ReactNode }, { failed: boolean
   }
 }
 
+function SolidMeshGeometry({ spec }: { spec: Solid3DSpec }) {
+  const geometry = useMemo(() => {
+    const mesh = buildSolid3DMesh(spec)
+    const g = new BufferGeometry()
+    g.setAttribute('position', new BufferAttribute(new Float32Array(mesh.positions), 3))
+    g.setIndex(mesh.indices)
+    const out = spec.kind === 'box' || spec.kind === 'wedge' ? g.toNonIndexed() : g
+    if (out !== g) g.dispose()
+    out.computeVertexNormals()
+    return out
+  }, [spec])
+
+  useEffect(() => () => geometry.dispose(), [geometry])
+  return <primitive object={geometry} attach="geometry" />
+}
+
 function ExtrudedDoc({ doc, selectedIds, onSelect }: Props) {
   const style: VisualStyle = doc.visualStyle
   const wireframe = style === 'Wireframe'
   const showEdges = style === 'Shaded with Edges' || style === 'Conceptual' || style === 'Wireframe'
-  const realistic = style === 'Realistic'
-  const conceptual = style === 'Conceptual'
 
   const visibleLayerIds = useMemo(
     () => new Set(doc.layers.filter((l) => l.visible && !l.frozen).map((l) => l.id)),
@@ -51,7 +66,7 @@ function ExtrudedDoc({ doc, selectedIds, onSelect }: Props) {
       <mesh position={[cx, -0.08, -cy]} onClick={() => onSelect(null)} receiveShadow>
         <boxGeometry args={[spanW + 2.4, 0.16, spanD + 2.4]} />
         <meshStandardMaterial
-          color={conceptual ? '#1e2a3d' : realistic ? '#232730' : '#181c24'}
+          color={style === 'Conceptual' ? '#1e2a3d' : style === 'Realistic' ? '#232730' : '#181c24'}
           wireframe={wireframe}
           roughness={0.85}
           metalness={0.1}
@@ -63,10 +78,41 @@ function ExtrudedDoc({ doc, selectedIds, onSelect }: Props) {
         .filter((e) => visibleLayerIds.has(e.layerId))
         .map((e) => {
           const isSel = selectedIds.has(e.id)
-          const rawColor = isSel ? '#38bdf8' : resolveColor(e, doc.layers)
-          const wallH = doc.units === 'ft' ? 6.5 : 2.85
-          const doorH = doc.units === 'ft' ? 5.2 : 2.1
-          const h = Math.max(0.08, e.thickness || (e.layerId === 'walls' ? wallH : e.layerId === 'doors' ? doorH : 0.12))
+          const rawColor = resolveColor(e, doc.layers)
+          const mat = getBaseMaterialParams(e.material, style, rawColor, e.layerId, isSel)
+          const h = resolveDefaultEntityHeight(e, doc.units)
+
+          if (e.solid3d) {
+            const spec = e.solid3d
+            const solidH = spec.kind === 'sphere' ? Math.max(0.05, (spec.radius ?? e.r ?? spec.height / 2) * 2) : Math.max(0.05, spec.height)
+            const x = e.type === 'rect' ? (e.x ?? 0) + (e.w ?? 0) / 2 : (e.x ?? 0)
+            const z = e.type === 'rect' ? -((e.y ?? 0) + (e.h ?? 0) / 2) : -(e.y ?? 0)
+            const baseZ = spec.z ?? 0
+            return (
+              <mesh
+                key={e.id}
+                position={[x, baseZ + solidH / 2, z]}
+                rotation={[0, e.rotation ?? 0, 0]}
+                castShadow
+                receiveShadow
+                onClick={(ev) => {
+                  ev.stopPropagation()
+                  onSelect(e.id)
+                }}
+              >
+                <SolidMeshGeometry spec={spec} />
+                <meshStandardMaterial
+                  color={mat.color}
+                  wireframe={wireframe}
+                  roughness={mat.roughness}
+                  metalness={mat.metalness}
+                  transparent={mat.transparent}
+                  opacity={mat.opacity}
+                />
+                {showEdges && <Edges color={isSel ? '#ffffff' : wireframe ? mat.color : '#1f2937'} lineWidth={isSel ? 1.5 : 0.9} />}
+              </mesh>
+            )
+          }
 
           if (e.type === 'rect') {
             const w = Math.max(0.04, Math.abs(e.w ?? 0.2))
@@ -86,14 +132,14 @@ function ExtrudedDoc({ doc, selectedIds, onSelect }: Props) {
               >
                 <boxGeometry args={[w, h, d]} />
                 <meshStandardMaterial
-                  color={conceptual ? (e.layerId === 'walls' ? '#6b85a8' : rawColor) : realistic ? (e.layerId === 'walls' ? '#b8bdc7' : rawColor) : rawColor}
+                  color={mat.color}
                   wireframe={wireframe}
-                  roughness={realistic ? 0.55 : 0.65}
-                  metalness={realistic ? 0.12 : 0.2}
-                  transparent={style === 'Conceptual' && e.layerId === 'walls'}
-                  opacity={style === 'Conceptual' && e.layerId === 'walls' ? 0.84 : 1}
+                  roughness={mat.roughness}
+                  metalness={mat.metalness}
+                  transparent={mat.transparent}
+                  opacity={mat.opacity}
                 />
-                {showEdges && <Edges color={isSel ? '#ffffff' : wireframe ? rawColor : '#1f2937'} lineWidth={isSel ? 1.5 : 0.9} />}
+                {showEdges && <Edges color={isSel ? '#ffffff' : wireframe ? mat.color : '#1f2937'} lineWidth={isSel ? 1.5 : 0.9} />}
               </mesh>
             )
           }
@@ -110,7 +156,7 @@ function ExtrudedDoc({ doc, selectedIds, onSelect }: Props) {
                 }}
               >
                 <cylinderGeometry args={[r, r, Math.max(0.08, h), 24]} />
-                <meshStandardMaterial color={rawColor} wireframe={wireframe} roughness={0.5} />
+                <meshStandardMaterial color={mat.color} wireframe={wireframe} roughness={mat.roughness} metalness={mat.metalness} />
                 {showEdges && <Edges color={isSel ? '#fff' : '#334155'} />}
               </mesh>
             )
@@ -136,7 +182,7 @@ function ExtrudedDoc({ doc, selectedIds, onSelect }: Props) {
               >
                 <boxGeometry args={[w, bh, d]} />
                 <meshStandardMaterial
-                  color={e.blockName === 'Window' ? '#60a5fa' : rawColor}
+                  color={e.blockName === 'Window' && !isSel ? '#60a5fa' : mat.color}
                   wireframe={wireframe}
                   transparent={e.blockName === 'Window'}
                   opacity={e.blockName === 'Window' ? 0.5 : 0.92}
@@ -165,7 +211,7 @@ function ExtrudedDoc({ doc, selectedIds, onSelect }: Props) {
                 }}
               >
                 <boxGeometry args={[Math.max(0.05, len), Math.max(0.05, h), 0.12]} />
-                <meshStandardMaterial color={rawColor} wireframe={wireframe} />
+                <meshStandardMaterial color={mat.color} wireframe={wireframe} />
               </mesh>
             )
           }
@@ -201,7 +247,7 @@ function ExtrudedDoc({ doc, selectedIds, onSelect }: Props) {
                       }}
                     >
                       <boxGeometry args={[Math.max(0.04, len + 0.04), Math.max(0.05, h), 0.12]} />
-                      <meshStandardMaterial color={rawColor} wireframe={wireframe} />
+                      <meshStandardMaterial color={mat.color} wireframe={wireframe} />
                     </mesh>
                   )
                 })}
@@ -230,7 +276,7 @@ function ExtrudedDoc({ doc, selectedIds, onSelect }: Props) {
                       }}
                     >
                       <boxGeometry args={[Math.max(0.04, len + 0.03), Math.max(0.05, h), 0.12]} />
-                      <meshStandardMaterial color={rawColor} wireframe={wireframe} />
+                      <meshStandardMaterial color={mat.color} wireframe={wireframe} />
                     </mesh>
                   )
                 })}

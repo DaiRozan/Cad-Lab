@@ -31,6 +31,9 @@ const PURE_MODULES = [
   'xrefEngine.ts',
   'imageTracer.ts',
   'drawingDiff.ts',
+  'solid3d.ts',
+  'designIR.ts',
+  'promptEngine.ts',
   'mouseGestureLogic.ts',
   'commands.ts',
 ]

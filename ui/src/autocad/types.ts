@@ -149,6 +149,21 @@ export interface HatchInertia {
   ixy: number
 }
 
+export type SolidPrimitiveKind = 'box' | 'cylinder' | 'sphere' | 'cone' | 'wedge'
+
+export interface Solid3DSpec {
+  kind: SolidPrimitiveKind
+  z?: number // base elevation in active drawing units
+  width?: number
+  depth?: number
+  height: number
+  radius?: number
+  radiusTop?: number
+  segments?: number
+  operation?: 'solid' | 'union' | 'subtract' | 'intersect'
+  revolveDeg?: number
+}
+
 export interface CadEntity {
   id: string
   type: EntityType
@@ -158,7 +173,8 @@ export interface CadEntity {
   lineweight: number // 0 = ByLayer, else px/mm representation
   transparency: number // 0..90
   material: string
-  thickness: number // 3D extrusion height in meters
+  thickness: number // 3D extrusion height in active units
+  solid3d?: Solid3DSpec // optional true 3D solid descriptor (base for Primitives/CSG/Revolve)
   groupId?: string
   // Geometry (world coordinates in meters)
   x?: number
