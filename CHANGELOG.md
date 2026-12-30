@@ -2,6 +2,18 @@
 
 All notable changes to **Cad-Lab 2026** are documented here. This project follows [Semantic Versioning](https://semver.org/).
 
+## [7.2.0] — 2026-12-30
+Community Contributor Release! Thank you to `@Song-d-s`, `@SuNeK9`, `@Sinan2114`, `@SatyaA27`, `@4onv`, and `@chiragdhunna` for shipping 6 merged pull requests.
+
+### Added
+- **DXF entity linetypes & lineweights round-trip** (`#44`, closes `#20`, by `@SatyaA27`): Preserves `Continuous`, `Dashed`, `Center`, and `Hidden` (group code `6`) plus discrete positive `AcDb::LineWeight` values (group code `370`) with clean `ByLayer` fallback.
+- **Coordinate & QuickCalc unit test suites** (`#42` by `@SuNeK9` fixes `#30`; `#43` by `@Sinan2114` fixes `#28`): Extracted pure `quickCalcLogic.ts` and expanded UI tests from **45 → 73 passing tests**.
+
+### Fixed
+- **Rotate & mirror fidelity** (`#46`, fixes `#14`, by `@chiragdhunna`): Closed polylines keep `hatchPattern` fills across canvas/SVG/DXF; `leader`, `angular_dim`, `revcloud`, and `hatch` (lines, holes, angles) transform cleanly; blocks support true reflection via `mirrored` (round-tripped as negative DXF `INSERT` scale and tracked in visual diff).
+- **Image Tracer corner-spur pruning** (`#45`, fixes `#5`, by `@4onv`): Prunes short skeleton dead-end spurs at junctions without shortening diagonal walls or dropping doorway returns.
+- **Dead code cleanup** (`#7`, fixes `#3`, by `@Song-d-s`): Removed unused orphaned `ui/src/autocad/BottomManagers.tsx` (`-218` lines).
+
 ## [7.1.0] — 2026-12-29
 ### Added
 - **Offline `Image Tracer`** (`TRACE` / `IMAGETRACE` / `RASTER`): client-side PNG/JPG/WebP floor-plan vectorization (Otsu plateau-midpoint threshold, invert support, Zhang-Suen skeleton thinning, H/V run extraction, RDP contour simplification, ortho-snap & collinear merging), live `<canvas>` preview, built-in `Load Sample Plan`, faded raster underlay, and 1-step Undo commit on layer `TRACED`.

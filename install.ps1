@@ -10,7 +10,7 @@ $ProgressPreference = 'SilentlyContinue'
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
 
 $Repo = 'Niss54/Cad-Lab'
-$Version = '7.1.0'
+$Version = '7.2.0'
 $AssetName = "Cad-Lab.2026.Setup.$Version.exe"
 $LocalBuiltName = "Cad-Lab 2026 Setup $Version.exe"
 $ReleaseUrl = "https://github.com/$Repo/releases/download/v$Version/$AssetName"
